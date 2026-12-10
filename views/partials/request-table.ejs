@@ -1,0 +1,41 @@
+<% if (!rows.length) { %>
+  <p class="empty">Nothing here yet.</p>
+<% } else { %>
+<div class="tw">
+  <table>
+    <thead><tr><th>No.</th><th>Type</th><th>JO No.</th><th>Requester</th><th>Purpose</th><th>Amount</th><th>Status</th><% if (showActions) { %><th><span class="sr">Actions</span></th><% } %></tr></thead>
+    <tbody>
+    <% rows.forEach(function (r) { %>
+      <tr>
+        <td><a class="refchip" href="/requests/<%= r.id %>"><%= refNo(r.id) %></a></td>
+        <td><%= r.request_type %></td>
+        <td><%= r.jo_no || '-' %></td>
+        <td><%= r.requester_name %><small class="muted"><%= ROLES[r.requester_role] %></small></td>
+        <td class="purpose"><%= r.purpose %></td>
+        <td class="amt"><%= money(r.total) %></td>
+        <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
+        <% if (showActions) { %>
+        <td>
+          <div class="actions">
+            <% if (r.actions.includes('approve')) { %>
+              <form method="post" action="/requests/<%= r.id %>/approve">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="submit" class="btn small">Approve</button>
+              </form>
+            <% } %>
+            <% if (r.actions.includes('return')) { %><a class="btn small danger" href="/requests/<%= r.id %>#return">Return</a><% } %>
+            <% if (r.actions.includes('release')) { %>
+              <form method="post" action="/requests/<%= r.id %>/release">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="submit" class="btn small">Release budget</button>
+              </form>
+            <% } %>
+          </div>
+        </td>
+        <% } %>
+      </tr>
+    <% }) %>
+    </tbody>
+  </table>
+</div>
+<% } %>

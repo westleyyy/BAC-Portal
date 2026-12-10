@@ -1,0 +1,16 @@
+<header class="topbar">
+  <a href="/dashboard"><img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="topbar-logo"></a>
+  <nav>
+    <a href="/dashboard">Dashboard</a>
+    <% if (['AE','AM','GM','FIN','ADMIN'].includes(currentUser.role)) { %><a href="/requests">Requests</a><% } %>
+    <% if (currentUser.role === 'WEBADMIN') { %><a href="/admin/users">Users</a><% } %>
+  </nav>
+  <div class="me">
+    <div><strong><%= currentUser.name %></strong><span><%= currentUser.roleLabel %></span></div>
+    <button type="button" class="theme-toggle" data-theme-toggle></button>
+    <form method="post" action="/logout">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button type="submit" class="btn outline small">Log out</button>
+    </form>
+  </div>
+</header>

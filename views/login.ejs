@@ -1,0 +1,20 @@
+<%- include('partials/head', { title: 'Log in' }) %>
+<main class="auth-card">
+  <img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="auth-logo">
+  <h1>Welcome back</h1>
+  <p class="muted">Log in with your Gmail or username.</p>
+  <%- include('partials/messages') %>
+  <form method="post" action="/login" novalidate>
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <label for="identifier">Gmail or username</label>
+    <input id="identifier" name="identifier" type="text" autocomplete="username" required value="<%= identifier %>">
+
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+
+    <p class="forgot"><a href="/forgot-password">Forgot password?</a></p>
+    <button type="submit" class="btn">Log in</button>
+  </form>
+  <p class="switch">New here? <a href="/register">Create an account</a></p>
+</main>
+<%- include('partials/foot') %>

@@ -1,0 +1,23 @@
+<% if (!rows.length) { %>
+  <p class="empty">No released budgets yet.</p>
+<% } else { %>
+<div class="tw">
+  <table>
+    <thead><tr><th>No.</th><th>Type</th><th>Requester</th><th>Purpose</th><th class="num">Amount</th><th>Released</th><th><span class="sr">View</span></th></tr></thead>
+    <tbody>
+    <% rows.slice(0, 10).forEach(function (r) { %>
+      <tr>
+        <td><a class="refchip" href="/requests/<%= r.id %>"><%= refNo(r.id) %></a></td>
+        <td><%= r.request_type %></td>
+        <td><%= r.requester_name %><small class="muted"><%= ROLES[r.requester_role] %></small></td>
+        <td class="purpose"><%= r.purpose %></td>
+        <td class="num"><%= money(r.total) %></td>
+        <td><%= r.released_at ? fmtDate(r.released_at) : '-' %></td>
+        <td><a class="btn small" href="/requests/<%= r.id %>">View details</a></td>
+      </tr>
+    <% }) %>
+    </tbody>
+  </table>
+</div>
+<% if (rows.length > 10) { %><p class="muted" style="margin-top:12px">Showing the latest 10 of <%= rows.length %>. <a href="/requests">See all requests</a></p><% } %>
+<% } %>

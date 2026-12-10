@@ -1,0 +1,21 @@
+<%- include('partials/head', { title: 'Verify your Gmail' }) %>
+<main class="auth-card" id="otp-root" data-remaining="<%= remaining %>" data-wait="<%= wait %>">
+  <img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="auth-logo">
+  <h1>Verify your Gmail</h1>
+  <p class="muted">Enter the 6-digit code sent to <strong><%= email %></strong>.</p>
+  <%- include('partials/messages') %>
+  <form method="post" action="/verify-otp" novalidate>
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <label for="otp" class="sr">Verification code</label>
+    <input id="otp" name="otp" class="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="••••••" required autofocus>
+    <p class="timer" aria-live="polite">Code expires in <strong id="countdown">--:--</strong></p>
+    <button type="submit" class="btn" id="verify-btn">Verify</button>
+  </form>
+  <form method="post" action="/resend-otp">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <button type="submit" class="btn outline" id="resend-btn">Resend OTP</button>
+  </form>
+  <p class="switch"><a href="/login">Back to log in</a></p>
+</main>
+<script src="/js/otp.js"></script>
+<%- include('partials/foot') %>

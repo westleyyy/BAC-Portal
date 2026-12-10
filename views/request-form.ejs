@@ -1,0 +1,79 @@
+<%- include('partials/head', { title: mode === 'edit' ? 'Edit request' : 'New request' }) %>
+<%- include('partials/topbar') %>
+<main class="page narrow">
+  <h1><%= mode === 'edit' ? 'Edit and resubmit ' + refNo(requestId) : 'New request' %></h1>
+  <p class="muted">Your first-level approver reviews it, then Finance, then Admin releases the budget.</p>
+  <%- include('partials/messages') %>
+  <% if (mode === 'edit' && remarks) { %><div class="alert warn" role="status"><strong>Returned with remarks:</strong> <%= remarks %></div><% } %>
+
+  <form method="post" action="<%= action %>" enctype="multipart/form-data" class="card" id="req-form">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+    <div class="tabs" role="tablist" aria-label="Request sections">
+      <button type="button" class="tab" role="tab" id="tab-details" aria-controls="panel-details" aria-selected="true">Details</button>
+      <button type="button" class="tab" role="tab" id="tab-attachments" aria-controls="panel-attachments" aria-selected="false" tabindex="-1">Attachments <span class="tab-count" id="att-count"></span></button>
+      <button type="button" class="tab" role="tab" id="tab-expenses" aria-controls="panel-expenses" aria-selected="false" tabindex="-1">Expense details</button>
+    </div>
+
+    <section class="tabpanel" id="panel-details" role="tabpanel" aria-labelledby="tab-details">
+      <div class="row2">
+        <div>
+          <label for="request_type">Request type</label>
+          <select name="request_type" id="request_type" required>
+            <% types.forEach(function (t) { %><option <%= form.type === t ? 'selected' : '' %>><%= t %></option><% }) %>
+          </select>
+        </div>
+        <div>
+          <label for="jo_no">JO No.</label>
+          <input name="jo_no" id="jo_no" maxlength="30" placeholder="Enter JO number" value="<%= form.jo %>">
+        </div>
+      </div>
+
+      <label for="approver_id">First-level approver</label>
+      <select name="approver_id" id="approver_id" required>
+        <option value="">Select first-level approver</option>
+        <% approvers.forEach(function (a) { %><option value="<%= a.id %>" <%= Number(form.approverId) === a.id ? 'selected' : '' %>><%= a.full_name %> (<%= ROLES[a.role] %>)<%= a.id === currentUser.id ? ' - you' : '' %></option><% }) %>
+      </select>
+      <% if (currentUser.role === 'GM') { %><small class="muted">As a General Manager you can choose yourself and approve your own request. Finance and Admin still review it.</small><% } %>
+      <% if (!approvers.length) { %><small class="muted">No Account Manager or General Manager is available yet. Ask the Web Admin to set one in Users.</small><% } %>
+
+      <label for="purpose">Purpose / justification</label>
+      <textarea name="purpose" id="purpose" rows="4" maxlength="1000" required><%= form.purpose %></textarea>
+    </section>
+
+    <section class="tabpanel" id="panel-attachments" role="tabpanel" aria-labelledby="tab-attachments">
+      <h2>Attachments</h2>
+      <p class="muted">Add supporting files such as a quotation, the JO copy or an approval email. JPG, PNG, WEBP or PDF, up to 5 MB each, 5 files at most.</p>
+      <% if (attachments.length) { %>
+        <ul class="att-list">
+          <% attachments.forEach(function (a) { %>
+            <li>
+              <a href="/files/<%= a.stored_name %>" target="_blank" rel="noopener"><%= a.original_name %></a>
+              <small class="muted"><%= fmtSize(a.size_bytes) %></small>
+              <label class="chk"><input type="checkbox" name="remove_attachment" value="<%= a.id %>" data-existing> Remove</label>
+            </li>
+          <% }) %>
+        </ul>
+      <% } %>
+      <label for="attachments">Choose files</label>
+      <input type="file" name="attachments" id="attachments" multiple accept="image/jpeg,image/png,image/webp,application/pdf" data-kept="<%= attachments.length %>">
+      <ul class="att-list" id="att-picked" aria-live="polite"></ul>
+    </section>
+
+    <section class="tabpanel" id="panel-expenses" role="tabpanel" aria-labelledby="tab-expenses">
+      <h2 class="section">Expense details</h2>
+      <div id="items" data-max="<%= maxItems %>">
+        <% form.rows.forEach(function (row, n) { %><%- include('partials/item-fields', { row: row, n: n, categories: categories }) %><% }) %>
+      </div>
+      <template id="item-tpl"><%- include('partials/item-fields', { row: blankRow(), n: 0, categories: categories }) %></template>
+      <button type="button" class="btn outline small" id="add-item">+ Add expense item</button>
+      <div class="tot" id="tot" aria-live="polite">Estimated total: &#8369;0.00</div>
+    </section>
+
+    <div class="submit-row">
+      <button type="submit" class="btn narrow-btn"><%= mode === 'edit' ? 'Resubmit request' : 'Submit request' %></button>
+    </div>
+  </form>
+</main>
+<script src="/js/request-form.js"></script>
+<%- include('partials/foot') %>

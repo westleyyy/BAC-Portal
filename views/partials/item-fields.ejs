@@ -1,0 +1,50 @@
+<div class="item" data-item>
+  <div class="item-head">
+    <strong>Expense item <span data-num><%= n + 1 %></span></strong>
+    <button type="button" class="btn outline small danger" data-remove>Remove</button>
+  </div>
+  <div class="row2">
+    <div>
+      <label data-for="category" for="category_<%= n %>">Category</label>
+      <select name="category" id="category_<%= n %>" data-id="category" required>
+        <option value="">Select category</option>
+        <% categories.forEach(function (c) { %><option value="<%= c %>" <%= row.category === c ? 'selected' : '' %>><%= c %></option><% }) %>
+      </select>
+    </div>
+    <div>
+      <label data-for="particular" for="particular_<%= n %>">Particular</label>
+      <input name="particular" id="particular_<%= n %>" data-id="particular" maxlength="200" required placeholder="Describe the expense" value="<%= row.particular %>">
+    </div>
+  </div>
+  <div class="row3">
+    <div>
+      <label data-for="qty" for="qty_<%= n %>">Quantity</label>
+      <input type="number" name="qty" id="qty_<%= n %>" data-id="qty" min="1" step="1" max="999999" inputmode="numeric" required value="<%= row.qty %>">
+    </div>
+    <div>
+      <label data-for="unit_cost" for="unit_cost_<%= n %>">Unit cost (PHP)</label>
+      <input type="number" name="unit_cost" id="unit_cost_<%= n %>" data-id="unit_cost" min="0.01" max="9999999.99" step="0.01" inputmode="decimal" required value="<%= row.unit_cost %>">
+    </div>
+    <div>
+      <label data-for="acc_no" for="acc_no_<%= n %>">Account no.</label>
+      <input name="acc_no" id="acc_no_<%= n %>" data-id="acc_no" maxlength="40" value="<%= row.acc_no %>">
+    </div>
+  </div>
+  <div class="row2">
+    <div>
+      <label data-for="acc_name" for="acc_name_<%= n %>">Account name</label>
+      <input name="acc_name" id="acc_name_<%= n %>" data-id="acc_name" maxlength="80" value="<%= row.acc_name %>">
+    </div>
+    <div>
+      <label data-for="designation" for="designation_<%= n %>">Designation (who the expense goes to)</label>
+      <input name="designation" id="designation_<%= n %>" data-id="designation" maxlength="80" placeholder="Name or department" value="<%= row.designation %>">
+    </div>
+  </div>
+  <div>
+    <label data-for="photo" for="photo_<%= n %>">Photo of payment</label>
+    <input type="hidden" name="photo_keep" value="<%= row.photo_keep %>">
+    <% if (row.photo_keep) { %><small class="muted"><a href="/files/<%= row.photo_keep %>" target="_blank" rel="noopener">Current photo</a>. Choose a new file only if you want to replace it.</small><% } %>
+    <input type="file" name="photo_<%= n %>" id="photo_<%= n %>" data-id="photo" data-photo accept="image/jpeg,image/png,image/webp">
+    <small class="muted">JPG, PNG or WEBP, up to 5 MB.</small>
+  </div>
+</div>

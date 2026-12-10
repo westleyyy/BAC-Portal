@@ -1,0 +1,24 @@
+<%- include('partials/head', { title: 'Requests' }) %>
+<%- include('partials/topbar') %>
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Requests</h1>
+      <p class="muted"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %> shown.</p>
+    </div>
+    <% if (canCreate) { %><a class="btn narrow-btn" href="/requests/new">+ New request</a><% } %>
+  </div>
+  <%- include('partials/messages') %>
+
+  <% if (canCreate) { %>
+  <nav class="subtabs" aria-label="Request lists">
+    <a href="/requests" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requests</a>
+    <a href="/requests?tab=mine" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>My requests</a>
+  </nav>
+  <% } %>
+
+  <section class="card">
+    <%- include('partials/request-table', { rows: rows, showActions: false }) %>
+  </section>
+</main>
+<%- include('partials/foot') %>

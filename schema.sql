@@ -1,0 +1,90 @@
+-- Run this once in MySQL Workbench (or phpMyAdmin) before starting the app.
+CREATE DATABASE IF NOT EXISTS ba_portal CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE ba_portal;
+
+CREATE TABLE IF NOT EXISTS users (
+  id                INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  full_name         VARCHAR(80)  NOT NULL,
+  username          VARCHAR(30)  NOT NULL,                 -- case-insensitive (utf8mb4_unicode_ci)
+  email             VARCHAR(254) NOT NULL,                 -- Gmail address as typed (lowercase)
+  email_canonical   VARCHAR(254) NOT NULL,                 -- dots and +tags removed: blocks duplicate Gmails
+  password_hash     VARCHAR(100) NOT NULL,                 -- bcrypt hash, never the password
+  role              ENUM('AE','AM','GM','FIN','ADMIN','WEBADMIN') NOT NULL DEFAULT 'AE',
+  email_verified    TINYINT(1)   NOT NULL DEFAULT 0,
+  approved          TINYINT(1)   NOT NULL DEFAULT 1,
+  frozen            TINYINT(1)   NOT NULL DEFAULT 0,       -- 1 = cannot log in; set by the Web Admin
+  otp_hash          CHAR(64)     NULL,                     -- HMAC of the code, not the code itself
+  otp_expires_at    BIGINT       NULL,                     -- unix time in milliseconds
+  otp_attempts      TINYINT UNSIGNED NOT NULL DEFAULT 0,   -- wrong guesses on the current code
+  otp_last_sent_at  BIGINT       NULL,
+  otp_send_count    TINYINT UNSIGNED NOT NULL DEFAULT 0,   -- codes sent in the last hour
+  failed_logins     TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  locked_until      BIGINT       NULL,
+  created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_users_username (username),
+  UNIQUE KEY uq_users_email_canonical (email_canonical)
+) ENGINE=InnoDB;
+-- The login sessions table ("sessions") is created automatically by the app on first start.
+
+-- ---------- Requests (safe to run again on an existing database) ----------
+CREATE TABLE IF NOT EXISTS requests (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_type    ENUM('Budget Request','Payment Request') NOT NULL,
+  jo_no           VARCHAR(30)  NOT NULL DEFAULT '',
+  requester_id    INT UNSIGNED NOT NULL,
+  approver_id     INT UNSIGNED NOT NULL,                  -- first-level approver (Account Manager or GM)
+  purpose         VARCHAR(1000) NOT NULL,
+  total           DECIMAL(14,2) NOT NULL,
+  status          ENUM('PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL',
+  return_remarks  VARCHAR(500) NULL,
+  created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_requests_status (status),
+  KEY idx_requests_requester (requester_id),
+  KEY idx_requests_approver (approver_id),
+  CONSTRAINT fk_requests_requester FOREIGN KEY (requester_id) REFERENCES users (id),
+  CONSTRAINT fk_requests_approver  FOREIGN KEY (approver_id)  REFERENCES users (id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS request_items (
+  id            INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_id    INT UNSIGNED NOT NULL,
+  line_no       TINYINT UNSIGNED NOT NULL,
+  category      VARCHAR(30)  NOT NULL,
+  particular    VARCHAR(200) NOT NULL,
+  quantity      INT UNSIGNED NOT NULL,
+  unit_cost     DECIMAL(14,2) NOT NULL,
+  line_total    DECIMAL(14,2) NOT NULL,
+  account_no    VARCHAR(40)  NOT NULL DEFAULT '',
+  account_name  VARCHAR(80)  NOT NULL DEFAULT '',
+  designation   VARCHAR(80)  NOT NULL DEFAULT '',
+  photo_file    VARCHAR(64)  NULL,                        -- random file name in the uploads folder
+  KEY idx_items_request (request_id),
+  KEY idx_items_photo (photo_file),
+  CONSTRAINT fk_items_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS request_history (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_id  INT UNSIGNED NOT NULL,
+  actor_id    INT UNSIGNED NOT NULL,
+  action      VARCHAR(20)  NOT NULL,                      -- SUBMITTED, APPROVED, GM_APPROVED, FINANCE_APPROVED, RETURNED, RESUBMITTED, RELEASED
+  remarks     VARCHAR(500) NULL,
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_history_request (request_id),
+  CONSTRAINT fk_history_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE,
+  CONSTRAINT fk_history_actor   FOREIGN KEY (actor_id)   REFERENCES users (id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS request_attachments (
+  id             INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_id     INT UNSIGNED NOT NULL,
+  stored_name    VARCHAR(64)  NOT NULL,                   -- random file name in the uploads folder
+  original_name  VARCHAR(100) NOT NULL,                   -- name shown to people
+  size_bytes     INT UNSIGNED NOT NULL DEFAULT 0,
+  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_att_request (request_id),
+  KEY idx_att_file (stored_name),
+  CONSTRAINT fk_att_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE
+) ENGINE=InnoDB;

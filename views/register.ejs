@@ -1,0 +1,31 @@
+<%- include('partials/head', { title: 'Create account' }) %>
+<main class="auth-card">
+  <img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="auth-logo">
+  <h1>Create your account</h1>
+  <p class="muted">We will email a 6-digit code to verify your Gmail.</p>
+  <%- include('partials/messages') %>
+  <form method="post" action="/register" novalidate>
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <label for="full_name">Full name</label>
+    <input id="full_name" name="full_name" type="text" autocomplete="name" required maxlength="80" value="<%= form.fullName || '' %>">
+
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]+" value="<%= form.username || '' %>">
+
+    <label for="email">Gmail address</label>
+    <input id="email" name="email" type="email" autocomplete="email" required placeholder="name@gmail.com" value="<%= form.email || '' %>">
+
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="72">
+    <small class="muted">8 to 72 characters, with a letter and a number.</small>
+
+    <label for="confirm_password">Confirm password</label>
+    <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required>
+    <small id="match" class="muted" aria-live="polite"></small>
+
+    <button type="submit" class="btn">Create account</button>
+  </form>
+  <p class="switch">Already have an account? <a href="/login">Log in</a></p>
+</main>
+<script src="/js/register.js"></script>
+<%- include('partials/foot') %>

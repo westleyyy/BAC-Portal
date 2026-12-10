@@ -1,0 +1,109 @@
+<%- include('partials/head', { title: refNo(r.id) }) %>
+<%- include('partials/topbar') %>
+<main class="page narrow">
+  <p class="muted"><a href="/dashboard">&larr; Back to dashboard</a></p>
+  <h1><%= refNo(r.id) %> <span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></h1>
+  <p class="muted"><%= r.request_type %><%= r.jo_no ? ' | JO ' + r.jo_no : '' %></p>
+  <%- include('partials/messages') %>
+
+  <% if (r.status === 'RETURNED' && r.return_remarks) { %>
+    <div class="alert warn" role="status"><strong>Returned with remarks:</strong> <%= r.return_remarks %></div>
+  <% } %>
+
+  <% if (r.status === 'RELEASED' && releasedBy) { %>
+    <div class="alert success" role="status"><strong>Budget released</strong> on <%= fmtDate(releasedBy.created_at) %> by <%= releasedBy.full_name %> (<%= ROLES[releasedBy.role] %>).</div>
+  <% } %>
+
+  <section class="card">
+    <dl class="facts">
+      <div><dt>Requester</dt><dd><%= r.requester_name %> <small class="muted"><%= ROLES[r.requester_role] %></small></dd></div>
+      <div><dt>First-level approver</dt><dd><%= r.approver_name %> <small class="muted"><%= ROLES[r.approver_role] %></small></dd></div>
+      <div><dt>Approval route</dt><dd><%= r.approver_role === 'AM' ? 'Account Manager, General Manager, Finance, Admin' : 'General Manager, Finance, Admin' %></dd></div>
+      <div><dt>Submitted</dt><dd><%= fmtDate(r.created_at) %></dd></div>
+      <div><dt>Total</dt><dd><strong><%= money(r.total) %></strong></dd></div>
+    </dl>
+    <h2>Purpose / justification</h2>
+    <p class="prewrap"><%= r.purpose %></p>
+  </section>
+
+  <section class="card">
+    <h2>Attachments</h2>
+    <% if (!attachments.length) { %>
+      <p class="empty">No attachments.</p>
+    <% } else { %>
+      <ul class="att-list">
+        <% attachments.forEach(function (a) { %>
+          <li><a href="/files/<%= a.stored_name %>" target="_blank" rel="noopener"><%= a.original_name %></a> <small class="muted"><%= fmtSize(a.size_bytes) %></small></li>
+        <% }) %>
+      </ul>
+    <% } %>
+  </section>
+
+  <section class="card">
+    <h2>Expense details</h2>
+    <div class="tw">
+      <table>
+        <thead><tr><th>#</th><th>Category</th><th>Particular</th><th>Qty</th><th>Unit cost</th><th>Amount</th><th>Account</th><th>Designation</th><th>Photo</th></tr></thead>
+        <tbody>
+        <% items.forEach(function (i) { %>
+          <tr>
+            <td><%= i.line_no %></td>
+            <td><%= i.category %></td>
+            <td><%= i.particular %></td>
+            <td><%= i.quantity %></td>
+            <td class="amt"><%= money(i.unit_cost) %></td>
+            <td class="amt"><%= money(i.line_total) %></td>
+            <td><%= i.account_name || '-' %><% if (i.account_no) { %><small class="muted"><%= i.account_no %></small><% } %></td>
+            <td><%= i.designation || '-' %></td>
+            <td><% if (i.photo_file) { %><a href="/files/<%= i.photo_file %>" target="_blank" rel="noopener"><img class="thumb" src="/files/<%= i.photo_file %>" alt="Payment photo for item <%= i.line_no %>" loading="lazy"></a><% } else { %>-<% } %></td>
+          </tr>
+        <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <div class="tot">Total: <%= money(r.total) %></div>
+  </section>
+
+  <% if (r.actions.length || canEdit) { %>
+  <section class="card" id="return">
+    <h2>Your action</h2>
+    <% if (canEdit) { %><a class="btn narrow-btn" href="/requests/<%= r.id %>/edit">Edit and resubmit</a><% } %>
+    <div class="actions">
+      <% if (r.actions.includes('approve')) { %>
+        <form method="post" action="/requests/<%= r.id %>/approve">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+          <button type="submit" class="btn small"><%= r.status === 'PENDING_FINANCE' ? 'Verify and approve' : 'Approve' %></button>
+        </form>
+      <% } %>
+      <% if (r.actions.includes('release')) { %>
+        <form method="post" action="/requests/<%= r.id %>/release">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+          <button type="submit" class="btn small">Release budget</button>
+        </form>
+      <% } %>
+    </div>
+    <% if (r.actions.includes('return')) { %>
+    <form method="post" action="/requests/<%= r.id %>/return" class="return-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <label for="remarks">Return to requester with remarks</label>
+      <textarea name="remarks" id="remarks" rows="3" minlength="3" maxlength="500" required placeholder="What needs to be corrected?"></textarea>
+      <button type="submit" class="btn small danger">Return request</button>
+    </form>
+    <% } %>
+  </section>
+  <% } %>
+
+  <section class="card">
+    <h2>Approval history</h2>
+    <ol class="timeline">
+      <% history.forEach(function (h) { %>
+        <li>
+          <strong><%= ({ SUBMITTED: 'Submitted', RESUBMITTED: 'Resubmitted', APPROVED: 'Approved by first-level approver', GM_APPROVED: 'Approved by General Manager', FINANCE_APPROVED: 'Verified and approved by Finance', RETURNED: 'Returned to requester', RELEASED: 'Budget released' })[h.action] || h.action %></strong>
+          <small class="muted"><%= h.full_name %>, <%= ROLES[h.role] %> | <%= fmtDate(h.created_at) %></small>
+          <% if (h.remarks) { %><p class="prewrap"><%= h.remarks %></p><% } %>
+        </li>
+      <% }) %>
+    </ol>
+  </section>
+</main>
+<%- include('partials/foot') %>

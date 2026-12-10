@@ -1,0 +1,62 @@
+<%- include('partials/head', { title: 'Users' }) %>
+<%- include('partials/topbar') %>
+<main class="page">
+  <h1>Users</h1>
+  <p class="muted">Approve new accounts and set each person's role. New accounts start as Account Executive. Give the Admin role to the person who releases budgets.</p>
+  <%- include('partials/messages') %>
+  <div class="tw">
+    <table>
+      <thead><tr><th>Name</th><th>Username</th><th>Gmail</th><th>Status</th><th>Role</th><th></th></tr></thead>
+      <tbody>
+      <% users.forEach(function (u) { %>
+        <tr>
+          <td><%= u.full_name %></td>
+          <td><%= u.username %></td>
+          <td><%= u.email %></td>
+          <td>
+            <% if (u.frozen) { %><span class="chip no">Frozen</span>
+            <% } else if (!u.email_verified) { %><span class="chip">Gmail not verified</span>
+            <% } else if (!u.approved) { %><span class="chip hot">Awaiting approval</span>
+            <% } else { %><span class="chip ok">Active</span><% } %>
+          </td>
+          <td>
+            <form method="post" action="/admin/users/<%= u.id %>/role" class="inline">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <select name="role" aria-label="Role for <%= u.username %>" <%= u.id === currentUser.id ? 'disabled' : '' %>>
+                <% Object.keys(ROLES).forEach(function (k) { %>
+                  <option value="<%= k %>" <%= u.role === k ? 'selected' : '' %>><%= ROLES[k] %></option>
+                <% }) %>
+              </select>
+              <% if (u.id !== currentUser.id) { %><button class="btn outline small" type="submit">Save</button><% } %>
+            </form>
+          </td>
+          <td>
+            <% if (u.email_verified && !u.approved) { %>
+              <form method="post" action="/admin/users/<%= u.id %>/approve" class="inline">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button class="btn small" type="submit">Approve</button>
+              </form>
+            <% } %>
+            <% if (u.id !== currentUser.id) { %>
+              <div class="actions">
+                <form method="post" action="/admin/users/<%= u.id %>/freeze" class="inline" data-confirm="<%= u.frozen ? 'Unfreeze ' + u.username + '?' : 'Freeze ' + u.username + '? They will be signed out and cannot log in until you unfreeze.' %>">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                  <input type="hidden" name="freeze" value="<%= u.frozen ? '0' : '1' %>">
+                  <button class="btn outline small" type="submit"><%= u.frozen ? 'Unfreeze' : 'Freeze' %></button>
+                </form>
+                <% if (!u.activity) { %>
+                <form method="post" action="/admin/users/<%= u.id %>/delete" class="inline" data-confirm="Delete <%= u.username %> permanently? This cannot be undone.">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                  <button class="btn small danger" type="submit">Delete</button>
+                </form>
+                <% } else { %><small class="muted">Has requests: freeze only</small><% } %>
+              </div>
+            <% } %>
+          </td>
+        </tr>
+      <% }) %>
+      </tbody>
+    </table>
+  </div>
+</main>
+<%- include('partials/foot') %>
