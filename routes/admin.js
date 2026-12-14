@@ -1,18 +1,115 @@
 const express = require('express');
 const pool = require('../config/db');
 const { ROLES, ROLE_KEYS } = require('../lib/roles');
+const { AG_GROUPS, normalizeJo } = require('../lib/requests');
 const { wrap, requireLogin, requireRole } = require('../middleware/security');
 
 const router = express.Router();
 router.use(requireLogin, requireRole('WEBADMIN'));
 
+const userId = (req) => { const n = Number(req.params.id); return Number.isInteger(n) && n > 0 ? n : null; };
+
 router.get('/users', wrap(async (req, res) => {
   const [users] = await pool.query(
-    `SELECT u.id, u.full_name, u.username, u.email, u.role, u.email_verified, u.approved, u.frozen, u.created_at,
+    `SELECT u.id, u.full_name, u.username, u.email, u.role, u.ag_no, u.email_verified, u.approved, u.frozen, u.created_at,
        ((SELECT COUNT(*) FROM requests r WHERE r.requester_id = u.id OR r.approver_id = u.id)
         + (SELECT COUNT(*) FROM request_history h WHERE h.actor_id = u.id)) AS activity
      FROM users u ORDER BY u.created_at DESC`);
-  res.render('admin-users', { users, ROLES });
+  res.render('admin-users', { users, ROLES, AG_GROUPS });
+}));
+
+// AG No. (account group 3 to 6). An Account Executive only sees the projects of their group.
+router.post('/users/:id/ag', wrap(async (req, res) => {
+  const id = userId(req);
+  const ag = req.body.ag_no === '' ? null : Number(req.body.ag_no);
+  if (!id || (ag !== null && !AG_GROUPS.includes(ag))) { req.flash('error', 'Choose AG 3, 4, 5 or 6.'); return res.redirect('/admin/users'); }
+  const [r] = await pool.query('UPDATE users SET ag_no = ? WHERE id = ?', [ag, id]);
+  req.flash(r.affectedRows ? 'success' : 'error', r.affectedRows ? (ag ? `AG No. set to ${ag}.` : 'AG No. removed.') : 'Unknown user.');
+  res.redirect('/admin/users');
+}));
+
+// ---------- Projects: JO No., project name, AG No. ----------
+router.get('/projects', wrap(async (req, res) => {
+  const [projects] = await pool.query(
+    'SELECT p.id, p.jo_no, p.project_name, p.ag_no, (SELECT COUNT(*) FROM requests r WHERE r.jo_no = p.jo_no) AS used FROM projects p ORDER BY p.ag_no, p.jo_no');
+  res.render('admin-projects', { projects, AG_GROUPS });
+}));
+
+// Checks the form. The Web Admin picks the AG No. (it is not taken from the JO No.).
+function readProject(body, needJo) {
+  const errors = [];
+  const jo = needJo ? normalizeJo(body.jo_no) : null;
+  if (needJo && !jo) errors.push('Enter a JO No. as a number, for example 3000.');
+  const name = String(body.project_name || '').trim().replace(/\s+/g, ' ');
+  if (!name || name.length > 150) errors.push('Enter a project name (150 characters max).');
+  let ag = body.ag_no === '' || body.ag_no === undefined ? null : Number(body.ag_no);
+  if (!AG_GROUPS.includes(ag)) { errors.push('Choose an AG No. (3, 4, 5 or 6).'); ag = null; }
+  return { errors, jo, name, ag };
+}
+
+router.post('/projects', wrap(async (req, res) => {
+  const { errors, jo, name, ag } = readProject(req.body, true);
+  if (errors.length) { errors.forEach((e) => req.flash('error', e)); return res.redirect('/admin/projects'); }
+  try {
+    await pool.query('INSERT INTO projects (jo_no, project_name, ag_no) VALUES (?, ?, ?)', [jo, name, ag]);
+  } catch (e) {
+    if (e.code === 'ER_DUP_ENTRY') { req.flash('error', `${jo} is already in the list.`); return res.redirect('/admin/projects'); }
+    throw e;
+  }
+  req.flash('success', `${jo} added to AG ${ag}.`);
+  res.redirect('/admin/projects');
+}));
+
+router.post('/projects/:id', wrap(async (req, res) => {
+  const id = userId(req);
+  const { errors, jo, name, ag } = readProject(req.body, true);
+  if (!id) errors.push('Unknown project.');
+  if (errors.length) { errors.forEach((e) => req.flash('error', e)); return res.redirect('/admin/projects'); }
+
+  const c = await pool.getConnection();
+  try {
+    await c.beginTransaction();
+    const [[old]] = await c.query('SELECT jo_no FROM projects WHERE id = ? FOR UPDATE', [id]);
+    if (!old) {
+      await c.rollback();
+      req.flash('error', 'Unknown project.');
+      return res.redirect('/admin/projects');
+    }
+
+    await c.query('UPDATE projects SET jo_no = ?, project_name = ?, ag_no = ? WHERE id = ?', [jo, name, ag, id]);
+
+    if (old.jo_no !== jo) {
+      // Expense items use the JO No. as their account no. Do this before renaming the requests.
+      await c.query(
+        'UPDATE request_items i JOIN requests r ON r.id = i.request_id SET i.account_no = ? WHERE r.jo_no = ?',
+        [jo, old.jo_no]);
+      // Move the requests and rebuild their reference numbers.
+      await c.query(
+        `UPDATE requests SET jo_no = ?,
+           ref_no = IF(ref_seq IS NULL, ref_no, CONCAT('JB ', ?, '-', IF(ref_seq < 10, CONCAT('0', ref_seq), ref_seq))),
+           updated_at = updated_at
+         WHERE jo_no = ?`,
+        [jo, jo, old.jo_no]);
+    }
+
+    await c.commit();
+    req.flash('success', 'Project saved.');
+  } catch (e) {
+    await c.rollback();
+    if (e.code !== 'ER_DUP_ENTRY') throw e;
+    req.flash('error', `JO No. ${jo} is already in use.`);
+  } finally {
+    c.release();
+  }
+  res.redirect('/admin/projects');
+}));
+
+// Only a JO No. that no request uses can be deleted.
+router.post('/projects/:id/delete', wrap(async (req, res) => {
+  const id = userId(req);
+  const [r] = id ? await pool.query('DELETE p FROM projects p WHERE p.id = ? AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.jo_no = p.jo_no)', [id]) : [{ affectedRows: 0 }];
+  req.flash(r.affectedRows ? 'success' : 'error', r.affectedRows ? 'Project deleted.' : 'This JO No. has requests, so it cannot be deleted.');
+  res.redirect('/admin/projects');
 }));
 
 router.post('/users/:id/role', wrap(async (req, res) => {
@@ -29,8 +126,6 @@ router.post('/users/:id/approve', wrap(async (req, res) => {
   req.flash('success', 'Account approved.');
   res.redirect('/admin/users');
 }));
-
-const userId = (req) => { const n = Number(req.params.id); return Number.isInteger(n) && n > 0 ? n : null; };
 
 // Freeze = the person cannot log in and is signed out at once. Nothing is deleted, so it can be undone.
 router.post('/users/:id/freeze', wrap(async (req, res) => {

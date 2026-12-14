@@ -1,9 +1,12 @@
+// ---- Expense items, JO No. autofill ----
 (function () {
   var list = document.getElementById('items'), tpl = document.getElementById('item-tpl');
   var tot = document.getElementById('tot'), add = document.getElementById('add-item');
+  var jo = document.getElementById('project_id'), pname = document.getElementById('project_name');
   var MAX = Number(list.dataset.max) || 20;
 
   function money(n) { return '\u20B1' + n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function chosen() { return jo.options[jo.selectedIndex] || null; }
 
   function total() {
     var t = 0;
@@ -13,17 +16,24 @@
     tot.textContent = 'Estimated total: ' + money(t);
   }
 
-  // Keep ids, labels and the photo field name in step with the item's position (the server pairs photo_N with item N).
+  // Project name and every item's account no. come from the chosen JO No.
+  function fillFromJo() {
+    var o = chosen();
+    pname.value = o ? o.getAttribute('data-name') : '';
+    var no = o ? o.getAttribute('data-jo') : '';
+    list.querySelectorAll('[data-accno]').forEach(function (f) { f.value = no; });
+  }
+
   function renumber() {
     var items = list.querySelectorAll('[data-item]');
     items.forEach(function (el, i) {
       el.querySelector('[data-num]').textContent = i + 1;
       el.querySelectorAll('[data-id]').forEach(function (f) { f.id = f.dataset.id + '_' + i; });
       el.querySelectorAll('label[data-for]').forEach(function (l) { l.htmlFor = l.dataset.for + '_' + i; });
-      el.querySelector('[data-photo]').name = 'photo_' + i;
       el.querySelector('[data-remove]').hidden = items.length === 1;
     });
     add.disabled = items.length >= MAX;
+    fillFromJo();
     total();
   }
 
@@ -39,16 +49,11 @@
     renumber();
   });
   list.addEventListener('input', total);
-  list.addEventListener('change', function (e) {
-    if (!e.target.matches('[data-photo]')) return;
-    var f = e.target.files[0];
-    e.target.setCustomValidity(f && f.size > 5 * 1024 * 1024 ? 'Photo must be 5 MB or smaller.' : '');
-    e.target.reportValidity();
-  });
+  jo.addEventListener('change', fillFromJo);
   renumber();
 })();
 
-// ---- Tabs (Details / Attachments / Expense details) and the attachment picker ----
+// ---- Tabs (Details / Expense details) and the attachment picker ----
 (function () {
   var form = document.getElementById('req-form');
   var tabs = Array.prototype.slice.call(form.querySelectorAll('[role=tab]'));
@@ -79,8 +84,9 @@
   }, true);
   show('panel-details');
 
-  var MAX = 5, MAXB = 5 * 1024 * 1024, OK = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
   var input = document.getElementById('attachments'), picked = document.getElementById('att-picked'), badge = document.getElementById('att-count');
+  var type = document.getElementById('request_type'), note = document.getElementById('att-required');
+  var MAX = Number(input.dataset.max) || 5, MAXB = 5 * 1024 * 1024, OK = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 
   function kept() {
     var all = form.querySelectorAll('[data-existing]'), n = all.length;
@@ -88,8 +94,9 @@
     return n;
   }
   function size(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
-  function refresh() {
+  function refresh(report) {
     var files = Array.prototype.slice.call(input.files), msg = '';
+    var payment = type.value === 'Payment Request';
     picked.innerHTML = '';
     files.forEach(function (f) {
       var li = document.createElement('li');
@@ -98,13 +105,16 @@
       if (OK.indexOf(f.type) < 0) msg = '"' + f.name + '" must be a JPG, PNG, WEBP or PDF.';
       else if (f.size > MAXB) msg = '"' + f.name + '" is larger than 5 MB.';
     });
-    if (!msg && kept() + files.length > MAX) msg = 'You can attach up to ' + MAX + ' files in total.';
+    var count = kept() + files.length;
+    if (!msg && count > MAX) msg = 'You can attach up to ' + MAX + ' files in total.';
+    if (!msg && payment && count === 0) msg = 'A Payment Request needs at least one attachment.';
+    note.hidden = !payment;
     input.setCustomValidity(msg);
-    if (msg) input.reportValidity();
-    var total = kept() + files.length;
-    badge.textContent = total ? String(total) : '';
+    if (msg && report) input.reportValidity();
+    badge.textContent = count ? String(count) : '';
   }
-  input.addEventListener('change', refresh);
-  form.querySelectorAll('[data-existing]').forEach(function (c) { c.addEventListener('change', refresh); });
-  refresh();
+  input.addEventListener('change', function () { refresh(true); });
+  type.addEventListener('change', function () { refresh(false); });
+  form.querySelectorAll('[data-existing]').forEach(function (c) { c.addEventListener('change', function () { refresh(true); }); });
+  refresh(false);
 })();

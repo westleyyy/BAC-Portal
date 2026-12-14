@@ -1,0 +1,50 @@
+<%- include('partials/head', { title: 'Notifications' }) %>
+<%- include('partials/topbar') %>
+<main class="page narrow">
+  <h1>Notifications</h1>
+  <p class="muted">What needs you, and updates on your requests. The bell in the menu counts both.</p>
+  <%- include('partials/messages') %>
+
+  <section class="card">
+    <h2>Needs your action <% if (todo.length) { %><span class="badge inline"><%= todo.length %></span><% } %></h2>
+    <% if (!todo.length) { %>
+      <p class="empty">Nothing is waiting for you.</p>
+    <% } else { %>
+      <ul class="notif-list">
+        <% todo.forEach(function (r) { %>
+          <li class="unread todo">
+            <a href="/requests/<%= r.id %>">
+              <%= refNo(r) %><%= r.project_name ? ' - ' + r.project_name : '' %>
+              <small><%= todoText(r.status) %> &middot; <%= r.requester_name %> &middot; <%= money(r.total) %></small>
+              <% if (r.status === 'RETURNED' && r.return_remarks) { %><small>Reason: <%= r.return_remarks %></small><% } %>
+            </a>
+          </li>
+        <% }) %>
+      </ul>
+    <% } %>
+  </section>
+
+  <section class="card">
+    <div class="page-head" style="margin-bottom:0">
+      <h2>Updates</h2>
+      <% if (currentUser.unreadUpdates) { %>
+      <form method="post" action="/notifications/read-all">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button type="submit" class="btn outline small">Mark all as read</button>
+      </form>
+      <% } %>
+    </div>
+    <% if (!rows.length) { %>
+      <p class="empty">No updates yet. You will see here when your requests are approved, released or liquidated.</p>
+    <% } else { %>
+      <ul class="notif-list">
+        <% rows.forEach(function (n) { %>
+          <li class="<%= n.is_read ? '' : 'unread' %>">
+            <a href="/notifications/<%= n.id %>/open"><%= n.message %><small><%= fmtDate(n.created_at) %></small></a>
+          </li>
+        <% }) %>
+      </ul>
+    <% } %>
+  </section>
+</main>
+<%- include('partials/foot') %>

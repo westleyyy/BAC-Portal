@@ -5,6 +5,15 @@ Repository: https://github.com/westleyyy/BAC-Portal
 Node.js + Express + MySQL. Server-rendered pages in the Brand Ambassadors purple/magenta theme.
 
 ## What is included
+- **Liquidation (Finance):** after the Admin releases a budget, Finance opens View details and enters the liquidated amount (what was actually spent). Balance = released budget minus liquidated amount. Balance 0: done (Liquidated). Negative (overspent): Finance, then the Admin releases the additional amount, then the requester confirms receiving it. Positive (unspent): Finance, then the requester returns the money, then Finance confirms receiving it.
+- **Projects (Web Admin):** the Projects page lists each JO No. (the number only, for example 3000), project name and AG No. The Web Admin picks the AG No. for each JO No. (groups 3 to 6); it is not taken from the JO No. Each person gets an AG No. on the Users page. An Account Executive only sees the JO numbers of their group (none until a group is set); an Account Manager or General Manager without a group sees all of them.
+- **Reference numbers:** JB 3000-01, JB 3000-02 ... (JB, the JO No. and a running number). Old requests without a JO number keep BR-001.
+- **New request:** choose the JO No.; the project name fills in before the first-level approver, and every item's account no. is the JO No. Attachments are in the Details tab after Purpose. A Payment Request needs at least one attachment; a Budget Request does not. There is no payment photo any more (old ones still show on their request).
+- **Dashboards:** every card (AE: Pending request, AM/GM, Finance, Admin; others: Needs your action, In progress, Released, Budget released) opens a list. Approve, Return, Release budget and Liquidate are only inside View details.
+- **Liquidate:** after the Admin releases a budget, Finance can liquidate it from its details page, with optional remarks. Liquidated requests still count as released.
+- **Requests page:** a search bar for JO No. and project name that filters as you type (Enter searches everything). Each row ends with View details.
+- **AG groups (Web Admin > Users):** the Web Admin sets the AG No. of every Account Executive, Account Manager and General Manager. People only work inside their own group: the first-level approver list shows only Account Managers and General Managers of the same AG No., JO numbers are limited to that AG, and the General Manager's second approval (after an Account Manager) is only for a General Manager of the same AG. Finance and Admin work across all groups. Someone with no AG No. cannot send requests until the Web Admin assigns one.
+- **Menu and notifications:** the menu is on the left. The bell updates by itself every few seconds. It counts (1) requests that need your action (approve, release, liquidate, or edit a returned request), which leave the bell as soon as the request moves on, and (2) unread updates such as "approved by ..., now with Finance", released or liquidated. The Notifications page lists both. E-mails are still sent when something needs you.
 - **Request workflow:** AE/AM/GM create requests (type, JO No., first-level approver, purpose, expense items with payment photo) -> approver approves (if the first approver is an Account Manager, a General Manager must approve too) -> Finance verifies -> Admin releases the budget. Anyone in the chain can return a request with remarks; the requester edits and resubmits. Every step is logged, and e-mail notices go to the next person.
 - **Navigation:** Dashboard | Requests (All requests and My requests, with the "New request" button). The new-request form has three tabs: Details, Attachments (JPG, PNG, WEBP or PDF, 5 MB each, 5 files) and Expense details.
 - **Account Executive dashboard:** how many requests are pending (by stage) and where each one is (for example, first-level approval by an Account Manager or General Manager, Finance review, Admin release).
@@ -60,7 +69,7 @@ For testing without real email, add `OTP_DEV_CONSOLE=1` to `.env`: the code prin
 
 ## Updating an existing install
 1. Run `npm install` (adds `multer` for photo uploads).
-2. Run `npm run migrate` once. It adds every new table and column (requests, items, history, attachments, frozen, Web Admin role) and is safe to run again.
+2. Run `npm run migrate` once. It adds every new table and column (projects, notifications, AG No., reference numbers, Liquidated status, and the older ones) and is safe to run again. Existing requests with a JO number get a JB reference.
 3. Optional in `.env`: `APP_URL` (links in e-mails) and `UPLOAD_DIR`.
 
 ## Forgot password

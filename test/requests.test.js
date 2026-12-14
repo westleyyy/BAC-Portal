@@ -3,8 +3,8 @@ const assert = require('node:assert');
 const R = require('../lib/requests');
 const { sniffImage } = require('../lib/imagetype');
 
-const good = { request_type: 'Budget Request', jo_no: 'JO-2201', approver_id: '7', purpose: 'Booth materials',
-  category: 'Materials & Supplies', particular: 'Banner', qty: '2', unit_cost: '1,250.50', acc_no: '', acc_name: '', designation: '', photo_keep: '' };
+const good = { request_type: 'Budget Request', project_id: '3', approver_id: '7', purpose: 'Booth materials',
+  category: 'Materials & Supplies', particular: 'Banner', qty: '2', unit_cost: '1,250.50', acc_name: '', designation: '' };
 
 test('toCents handles pesos and rejects junk', () => {
   assert.strictEqual(R.toCents('1,250.50'), 125050);
@@ -24,7 +24,7 @@ test('valid form computes totals on the server', () => {
 
 test('several items arrive as arrays', () => {
   const p = R.parseRequestForm({ ...good, category: ['Materials & Supplies', 'Travel & Accommodations'], particular: ['A', 'B'], qty: ['1', '3'], unit_cost: ['10', '2.50'],
-    acc_no: ['', ''], acc_name: ['', ''], designation: ['', ''], photo_keep: ['', ''] });
+    acc_name: ['', ''], designation: ['', ''] });
   assert.deepStrictEqual(p.errors, []);
   assert.strictEqual(p.totalCents, 1750);
 });
@@ -40,11 +40,41 @@ test('amounts that would overflow the database are refused', () => {
   assert.ok(p.errors.some((e) => /too large/.test(e)));
 });
 
-test('photo_keep only accepts our own file names', () => {
-  const p = R.parseRequestForm({ ...good, photo_keep: '../../etc/passwd' });
-  assert.strictEqual(p.rows[0].photo_keep, '');
-  const name = 'a'.repeat(32) + '.png';
-  assert.strictEqual(R.parseRequestForm({ ...good, photo_keep: name }).rows[0].photo_keep, name);
+test('a JO No. must be chosen', () => {
+  const p = R.parseRequestForm({ ...good, project_id: '' });
+  assert.ok(p.errors.includes('Choose a JO No.'));
+  assert.strictEqual(R.parseRequestForm(good).projectId, 3);
+});
+
+test('JO numbers, AG groups and reference numbers', () => {
+  assert.strictEqual(R.normalizeJo('3000'), '3000');
+  assert.strictEqual(R.normalizeJo('jb3000'), '3000');          // a leading JB is dropped
+  assert.strictEqual(R.normalizeJo(' JB-4100 '), '4100');
+  assert.strictEqual(R.normalizeJo('JO 3000'), null);
+  assert.strictEqual(R.normalizeJo(''), null);
+  assert.strictEqual(R.makeRef('3000', 1), 'JB 3000-01');      // the reference number keeps JB
+  assert.strictEqual(R.makeRef('3000', 12), 'JB 3000-12');
+  assert.strictEqual(R.refNo({ id: 4, ref_no: 'JB 3000-02' }), 'JB 3000-02');
+  assert.strictEqual(R.refNo({ id: 4, ref_no: null }), 'BR-004');
+});
+
+test('liquidate: Finance only, only after release', () => {
+  const r = (status) => ({ status, approver_id: 7, requester_id: 1 });
+  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('RELEASED')), ['liquidate']);
+  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('PENDING_RELEASE')), []);
+  assert.deepStrictEqual(R.actionsFor({ id: 5, role: 'ADMIN' }, r('RELEASED')), []);
+  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('LIQUIDATED')), []);
+});
+
+test('dashboard cards count the right requests', () => {
+  const rows = [
+    { status: 'PENDING_APPROVAL', actions: [] }, { status: 'PENDING_GM', actions: [] }, { status: 'PENDING_FINANCE', actions: ['approve'] },
+    { status: 'PENDING_RELEASE', actions: [] }, { status: 'RELEASED', actions: ['liquidate'] }, { status: 'LIQUIDATED', actions: [] }, { status: 'RETURNED', actions: [] },
+  ];
+  const n = (k) => R.cardRows(k, rows).rows.length;
+  assert.deepStrictEqual([n('pending'), n('amgm'), n('finance'), n('admin')], [4, 2, 1, 1]);
+  assert.deepStrictEqual([n('needs'), n('progress'), n('released'), n('budget')], [2, 4, 2, 2]);
+  assert.strictEqual(R.cardRows('nope', rows), null);
 });
 
 test('workflow actions follow the roles', () => {
@@ -72,6 +102,7 @@ test('dashboard stats and reference numbers', () => {
   const rows = [{ status: 'RELEASED', total: '3500.00', actions: [] }, { status: 'PENDING_FINANCE', total: '10', actions: ['approve'] }, { status: 'RETURNED', total: '5', actions: [] }];
   assert.deepStrictEqual(R.dashboardStats(rows), { needs: 1, inProgress: 1, released: 1, releasedTotal: 3500 });
   assert.strictEqual(R.refNo(4), 'BR-004');
+  assert.strictEqual(R.dashboardStats([{ status: 'LIQUIDATED', total: '10', actions: [] }]).released, 1);
 });
 
 test('image type is read from the file, not the name', () => {
@@ -137,4 +168,59 @@ test('a General Manager can open every request; other roles only their own', () 
   const r = { requester_id: 1, approver_id: 7 };
   assert.ok(R.canView({ id: 4, role: 'GM' }, r));
   assert.ok(!R.canView({ id: 8, role: 'AM' }, r));
+});
+
+test('the bell counts what needs the person: approvals, liquidating, releasing, returned requests', () => {
+  const r = (status, extra) => ({ status, approver_id: 7, requester_id: 1, ...extra });
+  assert.ok(R.needsMyAction({ id: 7, role: 'AM' }, r('PENDING_APPROVAL')));
+  assert.ok(!R.needsMyAction({ id: 8, role: 'AM' }, r('PENDING_APPROVAL')));            // chosen approver only
+  assert.ok(R.needsMyAction({ id: 4, role: 'GM' }, r('PENDING_GM')));
+  assert.ok(R.needsMyAction({ id: 9, role: 'FIN' }, r('PENDING_FINANCE')));
+  assert.ok(R.needsMyAction({ id: 9, role: 'FIN' }, r('RELEASED')));                    // liquidate
+  assert.ok(!R.needsMyAction({ id: 9, role: 'FIN' }, r('LIQUIDATED')));                 // done: leaves the bell
+  assert.ok(R.needsMyAction({ id: 5, role: 'ADMIN' }, r('PENDING_RELEASE')));
+  assert.ok(R.needsMyAction({ id: 1, role: 'AE' }, r('RETURNED')));                     // the requester must edit it
+  assert.ok(!R.needsMyAction({ id: 2, role: 'AE' }, r('RETURNED')));                    // someone else's returned request
+  assert.ok(!R.needsMyAction({ id: 1, role: 'AE' }, r('PENDING_FINANCE')));             // just waiting: shows as an update, not a task
+  assert.strictEqual(R.todoText('RELEASED'), 'Budget released: ready to liquidate');
+});
+
+test('AG groups: the second approval is only for a General Manager of the requester\'s group', () => {
+  const r = { status: 'PENDING_GM', approver_id: 7, requester_id: 1, requester_ag: 3 };
+  assert.deepStrictEqual(R.actionsFor({ id: 4, role: 'GM', ag: 3 }, r), ['approve', 'return']);
+  assert.deepStrictEqual(R.actionsFor({ id: 5, role: 'GM', ag: 4 }, r), []);          // another group
+  assert.deepStrictEqual(R.actionsFor({ id: 6, role: 'GM', ag: null }, r), []);       // no group assigned
+  assert.ok(R.needsMyAction({ id: 4, role: 'GM', ag: 3 }, r));
+  assert.ok(!R.needsMyAction({ id: 5, role: 'GM', ag: 4 }, r));
+  // an old request from someone with no group stays open to any General Manager
+  assert.deepStrictEqual(R.actionsFor({ id: 5, role: 'GM', ag: 4 }, { ...r, requester_ag: null }), ['approve', 'return']);
+  assert.ok(R.inGroup({ ag: 3 }, 3) && !R.inGroup({ ag: 3 }, 4) && R.inGroup({ ag: 3 }, null));
+});
+
+test('liquidation: the balance decides what happens next', () => {
+  assert.strictEqual(R.settleStatus(0), 'LIQUIDATED');            // nothing left: done
+  assert.strictEqual(R.settleStatus(-5000), 'PENDING_TOPUP');     // overspent: Finance -> Admin -> Requester
+  assert.strictEqual(R.settleStatus(5000), 'PENDING_RETURN');     // unspent: Finance -> Requester -> Finance
+});
+
+test('liquidation: who acts in each settling step', () => {
+  const r = (status) => ({ status, approver_id: 7, requester_id: 1 });
+  assert.deepStrictEqual(R.actionsFor({ id: 5, role: 'ADMIN' }, r('PENDING_TOPUP')), ['topup']);
+  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('PENDING_TOPUP')), []);
+  assert.deepStrictEqual(R.actionsFor({ id: 1, role: 'AE' }, r('PENDING_RECEIPT')), ['receive']);
+  assert.deepStrictEqual(R.actionsFor({ id: 2, role: 'AE' }, r('PENDING_RECEIPT')), []);        // only the requester
+  assert.deepStrictEqual(R.actionsFor({ id: 1, role: 'AE' }, r('PENDING_RETURN')), ['giveback']);
+  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('PENDING_CONFIRM')), ['confirm']);
+  assert.deepStrictEqual(R.actionsFor({ id: 1, role: 'AE' }, r('PENDING_CONFIRM')), []);
+  assert.ok(R.needsMyAction({ id: 1, role: 'AE' }, r('PENDING_RETURN')));                      // shows in the requester's bell
+  assert.ok(!R.needsMyAction({ id: 1, role: 'AE' }, r('LIQUIDATED')));
+});
+
+test('settling requests still count as released and are still open', () => {
+  const rows = [{ status: 'PENDING_TOPUP', total: '100.00', actions: [] }, { status: 'PENDING_RETURN', total: '50.00', actions: [] }, { status: 'LIQUIDATED', total: '10.00', actions: [] }];
+  assert.deepStrictEqual(R.dashboardStats(rows), { needs: 0, inProgress: 2, released: 3, releasedTotal: 160 });
+  assert.strictEqual(R.cardRows('finance', [{ status: 'PENDING_CONFIRM' }]).rows.length, 1);   // the AE's Finance counter
+  assert.strictEqual(R.cardRows('admin', [{ status: 'PENDING_TOPUP' }]).rows.length, 1);        // ...and the Admin counter
+  assert.strictEqual(R.statusClass('LIQUIDATED'), 'ok');
+  assert.strictEqual(R.statusClass('PENDING_RETURN'), 'hot');
 });

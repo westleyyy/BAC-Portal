@@ -1,16 +1,26 @@
-<header class="topbar">
-  <a href="/dashboard"><img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="topbar-logo"></a>
-  <nav>
+<%# Left-side menu. Every signed-in page includes this right before <main class="page">. %>
+<aside class="sidebar">
+  <a href="/dashboard" class="side-logo"><img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="topbar-logo"></a>
+  <nav class="side-nav" aria-label="Main">
     <a href="/dashboard">Dashboard</a>
     <% if (['AE','AM','GM','FIN','ADMIN'].includes(currentUser.role)) { %><a href="/requests">Requests</a><% } %>
-    <% if (currentUser.role === 'WEBADMIN') { %><a href="/admin/users">Users</a><% } %>
+    <% if (currentUser.role === 'WEBADMIN') { %><a href="/admin/users">Users</a><a href="/admin/projects">Projects</a><% } %>
+    <a href="/notifications" class="bell-link" data-bell>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      Notifications
+      <span class="badge" data-bell-count <%- currentUser.unread ? '' : 'hidden' %> aria-label="<%= currentUser.unread %> need your attention"><%= currentUser.unread > 99 ? '99+' : currentUser.unread %></span>
+    </a>
   </nav>
-  <div class="me">
-    <div><strong><%= currentUser.name %></strong><span><%= currentUser.roleLabel %></span></div>
-    <button type="button" class="theme-toggle" data-theme-toggle></button>
-    <form method="post" action="/logout">
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-      <button type="submit" class="btn outline small">Log out</button>
-    </form>
+  <div class="side-me">
+    <div><strong><%= currentUser.name %></strong><span><%= currentUser.roleLabel %><%= currentUser.ag ? ' | AG ' + currentUser.ag : '' %></span></div>
+    <div class="side-tools">
+      <button type="button" class="theme-toggle" data-theme-toggle></button>
+      <form method="post" action="/logout">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button type="submit" class="btn outline small">Log out</button>
+      </form>
+    </div>
   </div>
-</header>
+</aside>
+<script src="/js/nav-active.js"></script>
+<script src="/js/bell.js" defer></script>

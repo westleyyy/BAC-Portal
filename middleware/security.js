@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { ROLES } = require('../lib/roles');
 const pool = require('../config/db');
 const { removeFiles } = require('../lib/uploads');
+const inbox = require('../lib/inbox');
 
 // Forward errors from async route handlers to the error handler.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -55,15 +56,19 @@ async function requireLogin(req, res, next) {
     return res.redirect('/login');
   }
   try {
-    const [rows] = await pool.query('SELECT id, full_name, role, email_verified, approved, frozen FROM users WHERE id = ?', [req.session.userId]);
+    const [rows] = await pool.query(
+      'SELECT id, full_name, role, ag_no, email_verified, approved, frozen, (SELECT COUNT(*) FROM notifications n WHERE n.user_id = users.id AND n.is_read = 0) AS unread FROM users WHERE id = ?', [req.session.userId]);
     const u = rows[0];
     if (!u || !u.email_verified || !u.approved || u.frozen) {
       return req.session.destroy(() => { res.clearCookie('ba.sid'); res.redirect('/login'); });
     }
     req.session.role = u.role;
     req.session.fullName = u.full_name;
-    req.user = { id: u.id, name: u.full_name, role: u.role };
-    res.locals.currentUser = { id: u.id, name: u.full_name, role: u.role, roleLabel: ROLES[u.role] };
+    req.user = { id: u.id, name: u.full_name, role: u.role, ag: u.ag_no };
+    const todo = await inbox.todo(pool, req.user).catch(() => []);       // requests waiting for this person, read live
+    const updates = Number(u.unread) || 0;                                // unread updates (approved, released, liquidated...)
+    res.locals.todoItems = todo;
+    res.locals.currentUser = { id: u.id, name: u.full_name, role: u.role, roleLabel: ROLES[u.role], ag: u.ag_no, unread: todo.length + updates, unreadUpdates: updates };
     next();
   } catch (err) { next(err); }
 }

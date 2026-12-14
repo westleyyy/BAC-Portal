@@ -4,7 +4,7 @@
   <div class="page-head">
     <div>
       <h1>Requests</h1>
-      <p class="muted"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %> shown.</p>
+      <p class="muted" id="shown-count"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %> shown<%= q ? ' for "' + q + '"' : '' %>.</p>
     </div>
     <% if (canCreate) { %><a class="btn narrow-btn" href="/requests/new">+ New request</a><% } %>
   </div>
@@ -12,13 +12,23 @@
 
   <% if (canCreate) { %>
   <nav class="subtabs" aria-label="Request lists">
-    <a href="/requests" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requests</a>
-    <a href="/requests?tab=mine" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>My requests</a>
+    <a href="/requests<%= q ? '?q=' + encodeURIComponent(q) : '' %>" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requests</a>
+    <a href="/requests?tab=mine<%= q ? '&q=' + encodeURIComponent(q) : '' %>" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>My requests</a>
   </nav>
   <% } %>
 
-  <section class="card">
-    <%- include('partials/request-table', { rows: rows, showActions: false }) %>
+  <form class="search" method="get" action="/requests" role="search">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <% if (tab === 'mine') { %><input type="hidden" name="tab" value="mine"><% } %>
+    <label for="q" class="sr">Search by JO No. or project name</label>
+    <input type="search" name="q" id="q" value="<%= q %>" placeholder="Search JO No. or project name" autocomplete="off" maxlength="100">
+    <button type="submit" class="btn small">Search</button>
+  </form>
+
+  <section class="card" id="results">
+    <%- include('partials/request-table', { rows: rows }) %>
+    <p class="empty" id="no-match" hidden>No request matches your search.</p>
   </section>
 </main>
+<script src="/js/search.js"></script>
 <%- include('partials/foot') %>

@@ -1,0 +1,12 @@
+<%- include('partials/head', { title: title }) %>
+<%- include('partials/topbar') %>
+<main class="page">
+  <p class="muted"><a href="/dashboard">&larr; Back to dashboard</a></p>
+  <h1><%= title %></h1>
+  <p class="muted"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %>. Open View details to see everything and to act on it.</p>
+  <%- include('partials/messages') %>
+  <section class="card">
+    <%- include('partials/request-table', { rows: rows, showWhere: showWhere }) %>
+  </section>
+</main>
+<%- include('partials/foot') %>

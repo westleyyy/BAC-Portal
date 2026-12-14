@@ -1,0 +1,76 @@
+<%- include('partials/head', { title: 'Projects' }) %>
+<%- include('partials/topbar') %>
+<main class="page">
+  <h1>Projects</h1>
+  <p class="muted">Each JO No. belongs to one AG group. People in that group can choose it when they make a request, and its project name fills in by itself.</p>
+  <%- include('partials/messages') %>
+
+  <section class="card">
+    <h2>Add a JO No.</h2>
+    <form method="post" action="/admin/projects" id="add-project">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <div class="row3">
+        <div>
+          <label for="jo_no">JO No.</label>
+          <input name="jo_no" id="jo_no" required maxlength="20" inputmode="numeric" placeholder="3000">
+          <small class="muted">Numbers only. Reference numbers become JB 3000-01.</small>
+        </div>
+        <div>
+          <label for="project_name">Project name</label>
+          <input name="project_name" id="project_name" required maxlength="150">
+        </div>
+        <div>
+          <label for="ag_no">AG No.</label>
+          <select name="ag_no" id="ag_no" required>
+            <option value="">Select AG No.</option>
+            <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>">AG <%= g %></option><% }) %>
+          </select>
+          <small class="muted">Choose the group that can use this JO No.</small>
+        </div>
+      </div>
+      <button type="submit" class="btn narrow-btn">Add project</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>JO numbers (<%= projects.length %>)</h2>
+    <% if (!projects.length) { %>
+      <p class="empty">No projects yet. Add the first JO No. above.</p>
+    <% } else { %>
+    <div class="tw">
+      <table>
+        <thead><tr><th>JO No.</th><th>Project name and AG No.</th><th>Requests</th><th><span class="sr">Delete</span></th></tr></thead>
+        <tbody>
+        <% projects.forEach(function (p) { %>
+          <tr>
+            <td class="amt">
+              <input class="jo-input" name="jo_no" value="<%= p.jo_no %>" form="project-<%= p.id %>" maxlength="20" inputmode="numeric" required aria-label="JO No. <%= p.jo_no %>">
+            </td>
+            <td>
+              <form id="project-<%= p.id %>" method="post" action="/admin/projects/<%= p.id %>" class="inline">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <input name="project_name" value="<%= p.project_name %>" maxlength="150" required aria-label="Project name for <%= p.jo_no %>">
+                <select name="ag_no" aria-label="AG No. for <%= p.jo_no %>">
+                  <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>" <%= p.ag_no === g ? 'selected' : '' %>>AG <%= g %></option><% }) %>
+                </select>
+                <button class="btn outline small" type="submit">Save</button>
+              </form>
+            </td>
+            <td class="num"><%= p.used %></td>
+            <td>
+              <% if (!p.used) { %>
+              <form method="post" action="/admin/projects/<%= p.id %>/delete" class="inline" data-confirm="Delete <%= p.jo_no %>?">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button class="btn small danger" type="submit">Delete</button>
+              </form>
+              <% } else { %><small class="muted">In use</small><% } %>
+            </td>
+          </tr>
+        <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% } %>
+  </section>
+</main>
+<%- include('partials/foot') %>

@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   email_verified    TINYINT(1)   NOT NULL DEFAULT 0,
   approved          TINYINT(1)   NOT NULL DEFAULT 1,
   frozen            TINYINT(1)   NOT NULL DEFAULT 0,       -- 1 = cannot log in; set by the Web Admin
+  ag_no             TINYINT UNSIGNED NULL,                -- account group 3, 4, 5 or 6; set by the Web Admin
   otp_hash          CHAR(64)     NULL,                     -- HMAC of the code, not the code itself
   otp_expires_at    BIGINT       NULL,                     -- unix time in milliseconds
   otp_attempts      TINYINT UNSIGNED NOT NULL DEFAULT 0,   -- wrong guesses on the current code
@@ -31,16 +32,22 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS requests (
   id              INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   request_type    ENUM('Budget Request','Payment Request') NOT NULL,
-  jo_no           VARCHAR(30)  NOT NULL DEFAULT '',
+  jo_no           VARCHAR(30)  NOT NULL DEFAULT '',        -- the number only, e.g. 3000
+  project_name    VARCHAR(150) NOT NULL DEFAULT '',        -- copied from projects when the request is saved
+  ref_seq         SMALLINT UNSIGNED NULL,                  -- running number under the JO No.
+  ref_no          VARCHAR(40)  NULL,                       -- JB 3000-01
   requester_id    INT UNSIGNED NOT NULL,
   approver_id     INT UNSIGNED NOT NULL,                  -- first-level approver (Account Manager or GM)
   purpose         VARCHAR(1000) NOT NULL,
   total           DECIMAL(14,2) NOT NULL,
-  status          ENUM('PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL',
+  status          ENUM('PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL',
   return_remarks  VARCHAR(500) NULL,
+  liquidated_amount DECIMAL(14,2) NULL,                    -- entered by Finance when liquidating
+  balance         DECIMAL(14,2) NULL,                      -- released budget - liquidated amount (negative = overspent)
   created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_requests_status (status),
+  UNIQUE KEY uq_requests_ref (jo_no, ref_seq),
   KEY idx_requests_requester (requester_id),
   KEY idx_requests_approver (approver_id),
   CONSTRAINT fk_requests_requester FOREIGN KEY (requester_id) REFERENCES users (id),
@@ -69,7 +76,7 @@ CREATE TABLE IF NOT EXISTS request_history (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   request_id  INT UNSIGNED NOT NULL,
   actor_id    INT UNSIGNED NOT NULL,
-  action      VARCHAR(20)  NOT NULL,                      -- SUBMITTED, APPROVED, GM_APPROVED, FINANCE_APPROVED, RETURNED, RESUBMITTED, RELEASED
+  action      VARCHAR(20)  NOT NULL,                      -- SUBMITTED, APPROVED, GM_APPROVED, FINANCE_APPROVED, RETURNED, RESUBMITTED, RELEASED, LIQUIDATED
   remarks     VARCHAR(500) NULL,
   created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_history_request (request_id),
@@ -87,4 +94,28 @@ CREATE TABLE IF NOT EXISTS request_attachments (
   KEY idx_att_request (request_id),
   KEY idx_att_file (stored_name),
   CONSTRAINT fk_att_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------- Projects (JO No., project name, AG No.) entered by the Web Admin ----------
+CREATE TABLE IF NOT EXISTS projects (
+  id            INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  jo_no         VARCHAR(30)  NOT NULL,                     -- the number only, e.g. 3000
+  project_name  VARCHAR(150) NOT NULL,
+  ag_no         TINYINT UNSIGNED NOT NULL,                 -- 3, 4, 5 or 6
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_projects_jo (jo_no),
+  KEY idx_projects_ag (ag_no)
+) ENGINE=InnoDB;
+
+-- ---------- In-portal notifications (the bell) ----------
+CREATE TABLE IF NOT EXISTS notifications (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id     INT UNSIGNED NOT NULL,
+  request_id  INT UNSIGNED NULL,
+  message     VARCHAR(255) NOT NULL,
+  is_read     TINYINT(1)   NOT NULL DEFAULT 0,
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_notif_user (user_id, is_read),
+  CONSTRAINT fk_notif_user    FOREIGN KEY (user_id)    REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT fk_notif_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;

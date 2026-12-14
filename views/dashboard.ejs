@@ -11,27 +11,19 @@
     <p><strong><%= pendingUsers %></strong> account<%= pendingUsers === 1 ? '' : 's' %> waiting for your approval.</p>
     <a class="btn narrow-btn" href="/admin/users">Manage users</a>
   </section>
+  <section class="card">
+    <h2>Projects</h2>
+    <p><strong><%= projectCount %></strong> JO number<%= projectCount === 1 ? '' : 's' %> in the list.</p>
+    <a class="btn narrow-btn" href="/admin/projects">Manage projects</a>
+  </section>
 
 <% } else if (mode === 'ae') { %>
   <div class="stats">
-    <div class="stat"><b><%= pendingTotal %></b><span>Pending requests</span></div>
+    <% cards.forEach(function (c) { %>
+      <a class="stat" href="/dashboard/list/<%= c.key %>"><b><%= c.count %></b><span><%= c.label %></span><em>View list</em></a>
+    <% }) %>
   </div>
-
-  <section class="card">
-    <h2>How many are pending</h2>
-    <div class="tw">
-      <table>
-        <thead><tr><th>Stage</th><th class="num">How many</th></tr></thead>
-        <tbody>
-          <% stages.forEach(function (s) { %>
-            <tr><td><%= s.label %></td><td class="num"><strong><%= s.count %></strong></td></tr>
-          <% }) %>
-          <tr class="total-row"><td><strong>Total pending</strong></td><td class="num"><strong><%= pendingTotal %></strong></td></tr>
-          <% if (returnedCount) { %><tr><td>Returned to you, needs your changes</td><td class="num"><strong><%= returnedCount %></strong></td></tr><% } %>
-        </tbody>
-      </table>
-    </div>
-  </section>
+  <% if (returnedCount) { %><div class="alert warn" role="status"><%= returnedCount %> request<%= returnedCount === 1 ? ' was' : 's were' %> returned to you and need<%= returnedCount === 1 ? 's' : '' %> your changes.</div><% } %>
 
   <section class="card">
     <h2>Where your requests are</h2>
@@ -40,16 +32,16 @@
     <% } else { %>
     <div class="tw">
       <table>
-        <thead><tr><th>No.</th><th>Purpose</th><th class="num">Amount</th><th>Where it is</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Ref No.</th><th>Project name</th><th class="num">Amount</th><th>Where it is</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead>
         <tbody>
           <% track.forEach(function (r) { %>
             <tr>
-              <td><a class="refchip" href="/requests/<%= r.id %>"><%= refNo(r.id) %></a></td>
-              <td class="purpose"><%= r.purpose %></td>
+              <td class="amt"><strong><%= refNo(r) %></strong></td>
+              <td><%= r.project_name || '-' %></td>
               <td class="num"><%= money(r.total) %></td>
               <td><%= whereIs(r, ROLES, currentUser.id) %></td>
               <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
-              <td><% if (r.status === 'RETURNED') { %><a class="btn small" href="/requests/<%= r.id %>/edit">Edit</a><% } %></td>
+              <td><div class="actions"><% if (r.status === 'RETURNED') { %><a class="btn small outline" href="/requests/<%= r.id %>/edit">Edit</a><% } %><a class="btn small" href="/requests/<%= r.id %>">View details</a></div></td>
             </tr>
           <% }) %>
         </tbody>
@@ -65,15 +57,16 @@
 
 <% } else { %>
   <div class="stats">
-    <div class="stat"><b><%= stats.needs %></b><span>Needs your action</span></div>
-    <div class="stat"><b><%= stats.inProgress %></b><span>In progress</span></div>
-    <div class="stat"><b><%= stats.released %></b><span>Released</span></div>
-    <div class="stat"><b><%= money(stats.releasedTotal) %></b><span>Budget released</span></div>
+    <a class="stat" href="/dashboard/list/needs"><b><%= stats.needs %></b><span>Needs your action</span><em>View list</em></a>
+    <a class="stat" href="/dashboard/list/progress"><b><%= stats.inProgress %></b><span>In progress</span><em>View list</em></a>
+    <a class="stat" href="/dashboard/list/released"><b><%= stats.released %></b><span>Released</span><em>View list</em></a>
+    <a class="stat" href="/dashboard/list/budget"><b><%= money(stats.releasedTotal) %></b><span>Budget released</span><em>View list</em></a>
   </div>
 
   <section class="card">
     <h2>Needs your action</h2>
-    <%- include('partials/request-table', { rows: mine, showActions: true }) %>
+    <p class="muted">Open View details to approve, return<%= currentUser.role === 'ADMIN' ? ', release the budget' : '' %><%= currentUser.role === 'FIN' ? ' or liquidate' : '' %>.</p>
+    <%- include('partials/request-table', { rows: mine }) %>
     <p class="muted" style="margin-top:12px"><a href="/requests">See all requests</a></p>
   </section>
 

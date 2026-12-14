@@ -21,7 +21,7 @@ if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);   // needed behi
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.disable('x-powered-by');
-Object.assign(app.locals, { money: R.money, refNo: R.refNo, statusClass: R.statusClass, fmtDate: R.fmtDate, STATUS: R.STATUS, ROLES, fmtSize: R.fmtSize, whereIs: R.whereIs });
+Object.assign(app.locals, { money: R.money, refNo: R.refNo, statusClass: R.statusClass, fmtDate: R.fmtDate, STATUS: R.STATUS, ROLES, fmtSize: R.fmtSize, whereIs: R.whereIs, todoText: R.todoText, DONE: R.DONE });
 app.use(helmet({
   contentSecurityPolicy: {
     directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), 'upgrade-insecure-requests': isProd ? [] : null },

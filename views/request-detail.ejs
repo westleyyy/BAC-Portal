@@ -1,21 +1,37 @@
-<%- include('partials/head', { title: refNo(r.id) }) %>
+<%- include('partials/head', { title: refNo(r) }) %>
 <%- include('partials/topbar') %>
 <main class="page narrow">
   <p class="muted"><a href="/dashboard">&larr; Back to dashboard</a></p>
-  <h1><%= refNo(r.id) %> <span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></h1>
-  <p class="muted"><%= r.request_type %><%= r.jo_no ? ' | JO ' + r.jo_no : '' %></p>
+  <h1><%= refNo(r) %> <span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></h1>
+  <p class="muted"><%= r.request_type %><%= r.jo_no ? ' | ' + r.jo_no : '' %><%= r.project_name ? ' | ' + r.project_name : '' %></p>
   <%- include('partials/messages') %>
 
   <% if (r.status === 'RETURNED' && r.return_remarks) { %>
     <div class="alert warn" role="status"><strong>Returned with remarks:</strong> <%= r.return_remarks %></div>
   <% } %>
 
-  <% if (r.status === 'RELEASED' && releasedBy) { %>
+  <% if (r.status === 'LIQUIDATED' && liquidatedBy) { %>
+    <div class="alert success" role="status"><strong>Liquidated</strong> on <%= fmtDate(liquidatedBy.created_at) %> by <%= liquidatedBy.full_name %> (<%= ROLES[liquidatedBy.role] %>).<% if (liquidatedBy.remarks) { %> Remarks: <%= liquidatedBy.remarks %><% } %></div>
+  <% } %>
+  <% if (DONE.includes(r.status) && releasedBy) { %>
     <div class="alert success" role="status"><strong>Budget released</strong> on <%= fmtDate(releasedBy.created_at) %> by <%= releasedBy.full_name %> (<%= ROLES[releasedBy.role] %>).</div>
+  <% } %>
+
+  <% if (r.liquidated_amount !== null && r.liquidated_amount !== undefined) { var bal = Number(r.balance); %>
+  <section class="card">
+    <h2>Liquidation</h2>
+    <dl class="facts">
+      <div><dt>Released budget</dt><dd><%= money(r.total) %></dd></div>
+      <div><dt>Liquidated amount</dt><dd><%= money(r.liquidated_amount) %></dd></div>
+      <div><dt>Balance</dt><dd><strong><%= money(Math.abs(bal)) %></strong> <small class="muted"><%= bal === 0 ? 'fully liquidated' : bal < 0 ? 'overspent: owed to the requester' : 'unspent: to be returned to Finance' %></small></dd></div>
+    </dl>
+  </section>
   <% } %>
 
   <section class="card">
     <dl class="facts">
+      <div><dt>JO No.</dt><dd><%= r.jo_no || '-' %></dd></div>
+      <div><dt>Project name</dt><dd><%= r.project_name || '-' %></dd></div>
       <div><dt>Requester</dt><dd><%= r.requester_name %> <small class="muted"><%= ROLES[r.requester_role] %></small></dd></div>
       <div><dt>First-level approver</dt><dd><%= r.approver_name %> <small class="muted"><%= ROLES[r.approver_role] %></small></dd></div>
       <div><dt>Approval route</dt><dd><%= r.approver_role === 'AM' ? 'Account Manager, General Manager, Finance, Admin' : 'General Manager, Finance, Admin' %></dd></div>
@@ -43,7 +59,7 @@
     <h2>Expense details</h2>
     <div class="tw">
       <table>
-        <thead><tr><th>#</th><th>Category</th><th>Particular</th><th>Qty</th><th>Unit cost</th><th>Amount</th><th>Account</th><th>Designation</th><th>Photo</th></tr></thead>
+        <thead><tr><th>#</th><th>Category</th><th>Particular</th><th>Qty</th><th>Unit cost</th><th>Amount</th><th>Account</th><th>Designation</th><% if (hasPhotos) { %><th>Photo</th><% } %></tr></thead>
         <tbody>
         <% items.forEach(function (i) { %>
           <tr>
@@ -55,7 +71,7 @@
             <td class="amt"><%= money(i.line_total) %></td>
             <td><%= i.account_name || '-' %><% if (i.account_no) { %><small class="muted"><%= i.account_no %></small><% } %></td>
             <td><%= i.designation || '-' %></td>
-            <td><% if (i.photo_file) { %><a href="/files/<%= i.photo_file %>" target="_blank" rel="noopener"><img class="thumb" src="/files/<%= i.photo_file %>" alt="Payment photo for item <%= i.line_no %>" loading="lazy"></a><% } else { %>-<% } %></td>
+            <% if (hasPhotos) { %><td><% if (i.photo_file) { %><a href="/files/<%= i.photo_file %>" target="_blank" rel="noopener"><img class="thumb" src="/files/<%= i.photo_file %>" alt="Payment photo for item <%= i.line_no %>" loading="lazy"></a><% } else { %>-<% } %></td><% } %>
           </tr>
         <% }) %>
         </tbody>
@@ -76,12 +92,58 @@
         </form>
       <% } %>
       <% if (r.actions.includes('release')) { %>
-        <form method="post" action="/requests/<%= r.id %>/release">
+        <form method="post" action="/requests/<%= r.id %>/release" data-confirm="Release the budget of <%= money(r.total) %> for <%= refNo(r) %>?">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
           <button type="submit" class="btn small">Release budget</button>
         </form>
       <% } %>
     </div>
+    <% if (r.actions.includes('liquidate')) { %>
+    <form method="post" action="/requests/<%= r.id %>/liquidate" class="return-form" id="liq-form" data-total="<%= r.total %>" data-confirm="Record this liquidation for <%= refNo(r) %>?">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <p class="muted">The Admin released <strong><%= money(r.total) %></strong>. Enter the amount that was actually spent (the liquidated amount). The balance is the released budget minus that amount.</p>
+      <label for="liq-amount">Liquidated amount (&#8369;)</label>
+      <input name="liquidated_amount" id="liq-amount" inputmode="decimal" required autocomplete="off" placeholder="0.00">
+      <p class="muted" id="liq-balance" aria-live="polite">Enter the amount to see the balance.</p>
+      <ul class="muted">
+        <li>Balance 0: done, the request becomes Liquidated.</li>
+        <li>Overspent (negative balance): Finance, then the Admin releases the extra, then the requester confirms receiving it.</li>
+        <li>Unspent (positive balance): Finance, then the requester returns it, then Finance confirms receiving it.</li>
+      </ul>
+      <label for="liq-remarks">Remarks (optional)</label>
+      <textarea name="remarks" id="liq-remarks" rows="3" maxlength="500" placeholder="For example: receipts received and checked"></textarea>
+      <button type="submit" class="btn small" style="margin-top:10px">Liquidate</button>
+    </form>
+    <% } %>
+    <% var absBal = r.balance === null || r.balance === undefined ? 0 : Math.abs(Number(r.balance)); %>
+    <% if (r.actions.includes('topup')) { %>
+    <form method="post" action="/requests/<%= r.id %>/topup" class="return-form" data-confirm="Release the additional <%= money(absBal) %> for <%= refNo(r) %>?">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <p class="muted">Finance liquidated this request: <strong><%= r.requester_name %></strong> spent <strong><%= money(absBal) %></strong> more than the <%= money(r.total) %> released. Release the additional amount, then the requester confirms receiving it.</p>
+      <button type="submit" class="btn small">Release additional <%= money(absBal) %></button>
+    </form>
+    <% } %>
+    <% if (r.actions.includes('receive')) { %>
+    <form method="post" action="/requests/<%= r.id %>/receive" class="return-form" data-confirm="Confirm that you received <%= money(absBal) %>?">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <p class="muted">You spent <strong><%= money(absBal) %></strong> more than the budget released. The Admin released the additional amount. Confirm once you received it.</p>
+      <button type="submit" class="btn small">I received <%= money(absBal) %></button>
+    </form>
+    <% } %>
+    <% if (r.actions.includes('giveback')) { %>
+    <form method="post" action="/requests/<%= r.id %>/giveback" class="return-form" data-confirm="Confirm that you returned <%= money(absBal) %> to Finance?">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <p class="muted"><strong><%= money(absBal) %></strong> of the <%= money(r.total) %> released was not spent. Return it to Finance, then confirm here. Finance then confirms receiving it.</p>
+      <button type="submit" class="btn small">I returned <%= money(absBal) %> to Finance</button>
+    </form>
+    <% } %>
+    <% if (r.actions.includes('confirm')) { %>
+    <form method="post" action="/requests/<%= r.id %>/confirm" class="return-form" data-confirm="Confirm that you received <%= money(absBal) %>?">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <p class="muted"><strong><%= r.requester_name %></strong> says the unspent <strong><%= money(absBal) %></strong> was returned. Confirm once Finance received it.</p>
+      <button type="submit" class="btn small">I received <%= money(absBal) %></button>
+    </form>
+    <% } %>
     <% if (r.actions.includes('return')) { %>
     <form method="post" action="/requests/<%= r.id %>/return" class="return-form">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
@@ -98,7 +160,7 @@
     <ol class="timeline">
       <% history.forEach(function (h) { %>
         <li>
-          <strong><%= ({ SUBMITTED: 'Submitted', RESUBMITTED: 'Resubmitted', APPROVED: 'Approved by first-level approver', GM_APPROVED: 'Approved by General Manager', FINANCE_APPROVED: 'Verified and approved by Finance', RETURNED: 'Returned to requester', RELEASED: 'Budget released' })[h.action] || h.action %></strong>
+          <strong><%= ({ SUBMITTED: 'Submitted', RESUBMITTED: 'Resubmitted', APPROVED: 'Approved by first-level approver', GM_APPROVED: 'Approved by General Manager', FINANCE_APPROVED: 'Verified and approved by Finance', RETURNED: 'Returned to requester', RELEASED: 'Budget released', LIQUIDATED: 'Liquidated by Finance', TOPUP_RELEASED: 'Additional amount released by Admin', RECEIPT_CONFIRMED: 'Requester confirmed receiving the additional amount', BALANCE_RETURNED: 'Requester returned the unspent balance', BALANCE_CONFIRMED: 'Finance confirmed receiving the returned balance' })[h.action] || h.action %></strong>
           <small class="muted"><%= h.full_name %>, <%= ROLES[h.role] %> | <%= fmtDate(h.created_at) %></small>
           <% if (h.remarks) { %><p class="prewrap"><%= h.remarks %></p><% } %>
         </li>
@@ -106,4 +168,5 @@
     </ol>
   </section>
 </main>
+<script src="/js/liquidate.js"></script>
 <%- include('partials/foot') %>
