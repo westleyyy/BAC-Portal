@@ -13,7 +13,7 @@
         <div>
           <label for="jo_no">JO No.</label>
           <input name="jo_no" id="jo_no" required maxlength="20" inputmode="numeric" placeholder="3000">
-          <small class="muted">Numbers only. Reference numbers become JB 3000-01.</small>
+          <small class="muted">Numbers only. Reference numbers become JV 3000-01.</small>
         </div>
         <div>
           <label for="project_name">Project name</label>
@@ -68,5 +68,13 @@
     </div>
     <% } %>
   </section>
+  <% if (renames.length) { %>
+  <section class="card">
+    <h2>JO No. changes</h2>
+    <div class="tw"><table><thead><tr><th>From</th><th>To</th><th>Changed by</th><th>When</th></tr></thead><tbody>
+      <% renames.forEach(function (h) { %><tr><td><%= h.old_jo %></td><td><%= h.new_jo %></td><td><%= h.full_name %></td><td><%= fmtDate(h.created_at) %></td></tr><% }) %>
+    </tbody></table></div>
+  </section>
+  <% } %>
 </main>
 <%- include('partials/foot') %>

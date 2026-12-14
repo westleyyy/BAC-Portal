@@ -181,3 +181,6 @@ tr[data-href]{cursor:pointer}tr[data-href]:hover{background:rgba(66,48,145,.07)}
   .login-brand p{font-size:15px}
   .login-plate{padding:14px 18px}.login-plate img{width:200px}
 }
+
+.jo-picks{display:flex;flex-wrap:wrap;gap:8px 20px;max-height:180px;overflow-y:auto;margin:16px 0 0;padding:12px;border:1px solid var(--bd);border-radius:10px}
+.jo-picks legend{font-weight:700;font-size:14px}

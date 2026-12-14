@@ -32,7 +32,8 @@ router.post('/users/:id/ag', wrap(async (req, res) => {
 router.get('/projects', wrap(async (req, res) => {
   const [projects] = await pool.query(
     'SELECT p.id, p.jo_no, p.project_name, p.ag_no, (SELECT COUNT(*) FROM requests r WHERE r.jo_no = p.jo_no) AS used FROM projects p ORDER BY p.ag_no, p.jo_no');
-  res.render('admin-projects', { projects, AG_GROUPS });
+  const [renames] = await pool.query('SELECT h.old_jo, h.new_jo, h.created_at, u.full_name FROM jo_history h JOIN users u ON u.id = h.actor_id ORDER BY h.id DESC LIMIT 50');
+  res.render('admin-projects', { projects, renames, AG_GROUPS });
 }));
 
 // Checks the form. The Web Admin picks the AG No. (it is not taken from the JO No.).
@@ -79,6 +80,7 @@ router.post('/projects/:id', wrap(async (req, res) => {
     await c.query('UPDATE projects SET jo_no = ?, project_name = ?, ag_no = ? WHERE id = ?', [jo, name, ag, id]);
 
     if (old.jo_no !== jo) {
+      await c.query('INSERT INTO jo_history (old_jo, new_jo, actor_id) VALUES (?, ?, ?)', [old.jo_no, jo, req.session.userId]);
       // Expense items use the JO No. as their account no. Do this before renaming the requests.
       await c.query(
         'UPDATE request_items i JOIN requests r ON r.id = i.request_id SET i.account_no = ? WHERE r.jo_no = ?',
@@ -86,7 +88,7 @@ router.post('/projects/:id', wrap(async (req, res) => {
       // Move the requests and rebuild their reference numbers.
       await c.query(
         `UPDATE requests SET jo_no = ?,
-           ref_no = IF(ref_seq IS NULL, ref_no, CONCAT('JB ', ?, '-', IF(ref_seq < 10, CONCAT('0', ref_seq), ref_seq))),
+           ref_no = IF(ref_seq IS NULL, ref_no, CONCAT('JV ', ?, '-', IF(ref_seq < 10, CONCAT('0', ref_seq), ref_seq))),
            updated_at = updated_at
          WHERE jo_no = ?`,
         [jo, jo, old.jo_no]);

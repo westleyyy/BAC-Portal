@@ -6,6 +6,9 @@
   <p class="muted"><%= r.request_type %><%= r.jo_no ? ' | ' + r.jo_no : '' %><%= r.project_name ? ' | ' + r.project_name : '' %></p>
   <%- include('partials/messages') %>
   <%- include('partials/progress') %>
+  <% if (similar.length && r.requester_id !== currentUser.id) { %>
+    <div class="alert warn" role="status"><strong>Possible duplicate.</strong> Same JO No. and amount within 30 days: <% similar.forEach(function (s) { %><a href="/requests/<%= s.id %>"><%= refNo(s) %></a> <% }) %></div>
+  <% } %>
 
   <% if (r.status === 'RETURNED' && r.return_remarks) { %>
     <div class="alert warn" role="status"><strong>Returned with remarks:</strong> <%= r.return_remarks %></div>

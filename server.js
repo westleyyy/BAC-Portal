@@ -46,6 +46,7 @@ app.get('/', (req, res) => res.redirect(req.session.userId ? '/dashboard' : '/lo
 app.use('/', require('./routes/auth'));
 app.use('/', require('./routes/requests'));
 app.use('/admin', require('./routes/admin'));
+app.use('/reports', require('./routes/reports'));
 
 app.use((req, res) => res.status(404).render('error', { title: 'Page not found', message: 'That page does not exist.' }));
 app.use((err, req, res, next) => {          // eslint-disable-line no-unused-vars
@@ -54,4 +55,5 @@ app.use((err, req, res, next) => {          // eslint-disable-line no-unused-var
 });
 
 const port = Number(process.env.PORT) || 3000;
+require('./lib/reminders').start();
 app.listen(port, () => console.log(`Portal running at http://localhost:${port}`));

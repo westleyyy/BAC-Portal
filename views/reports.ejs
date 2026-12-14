@@ -1,0 +1,37 @@
+<%- include('partials/head', { title: 'Reports' }) %>
+<%- include('partials/topbar') %>
+<main class="page">
+  <h1>Reports</h1>
+  <section class="card">
+    <h2>Export to Excel</h2>
+    <form method="get" action="/reports/export.csv">
+      <div class="row3">
+        <div><label for="from">From</label><input type="date" id="from" name="from"></div>
+        <div><label for="to">To</label><input type="date" id="to" name="to"></div>
+        <div><label for="ag">AG No.</label><select id="ag" name="ag"><option value="">All</option><option value="3">AG 3</option><option value="4">AG 4</option><option value="5">AG 5</option><option value="6">AG 6</option></select></div>
+        <div><label for="status">Status</label><select id="status" name="status"><option value="">All</option><% Object.keys(STATUS).forEach(function (k) { %><option value="<%= k %>"><%= STATUS[k] %></option><% }) %></select></div>
+      </div>
+      <fieldset class="jo-picks">
+        <legend>JO No. (tick one or more, or leave all blank for every JO No.)</legend>
+        <% jos.forEach(function (j) { %><label class="chk"><input type="checkbox" name="jo" value="<%= j.jo_no %>"> <%= j.jo_no %> <%= j.project_name %></label><% }) %>
+        <% if (!jos.length) { %><p class="empty">No requests with a JO No. yet.</p><% } %>
+      </fieldset>
+      <button class="btn narrow-btn" type="submit">Download CSV</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Not liquidated after <%= DAYS %> days (<%= overdue.length %>)</h2>
+    <% if (!overdue.length) { %><p class="empty">Nothing is overdue.</p><% } else { %>
+    <div class="tw"><table><thead><tr><th>Ref No.</th><th>Requester</th><th class="num">Amount</th><th>Released</th></tr></thead><tbody>
+      <% overdue.forEach(function (r) { %><tr data-href="/requests/<%= r.id %>"><td><a href="/requests/<%= r.id %>"><%= refNo(r) %></a></td><td><%= r.full_name %></td><td class="num"><%= money(r.total) %></td><td><%= fmtDate(r.released_at) %></td></tr><% }) %>
+    </tbody></table></div><% } %>
+  </section>
+  <section class="card">
+    <h2>Spending per project</h2>
+    <% if (!spending.length) { %><p class="empty">No released budgets yet.</p><% } else { %>
+    <div class="tw"><table><thead><tr><th>JO No.</th><th>Project name</th><th class="num">Released</th><th class="num">Liquidated</th><th class="num">Waiting for liquidation</th><th class="num">Unspent</th></tr></thead><tbody>
+      <% spending.forEach(function (p) { %><tr><td><%= p.jo_no || '-' %></td><td><%= p.project_name || '-' %></td><td class="num"><%= money(p.released) %></td><td class="num"><%= money(p.liquidated) %></td><td class="num"><%= money(p.waiting) %></td><td class="num"><%= money(p.unspent) %></td></tr><% }) %>
+    </tbody></table></div><% } %>
+  </section>
+</main>
+<%- include('partials/foot') %>

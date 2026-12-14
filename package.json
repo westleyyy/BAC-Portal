@@ -10,6 +10,7 @@
     "test": "node --test",
     "create-admin": "node scripts/create-admin.js",
     "migrate-webadmin": "node scripts/migrate-webadmin.js",
+    "backup": "node scripts/backup.js",
     "migrate": "node scripts/migrate-webadmin.js"
   },
   "engines": { "node": ">=18.11" },

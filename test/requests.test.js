@@ -52,10 +52,10 @@ test('JO numbers, AG groups and reference numbers', () => {
   assert.strictEqual(R.normalizeJo(' JB-4100 '), '4100');
   assert.strictEqual(R.normalizeJo('JO 3000'), null);
   assert.strictEqual(R.normalizeJo(''), null);
-  assert.strictEqual(R.makeRef('3000', 1), 'JB 3000-01');      // the reference number keeps JB
-  assert.strictEqual(R.makeRef('3000', 12), 'JB 3000-12');
+  assert.strictEqual(R.makeRef('3000', 1), 'JV 3000-01');      // the reference number keeps JB
+  assert.strictEqual(R.makeRef('3000', 12), 'JV 3000-12');
   assert.strictEqual(R.refNo({ id: 4, ref_no: 'JB 3000-02' }), 'JB 3000-02');
-  assert.strictEqual(R.refNo({ id: 4, ref_no: null }), 'BR-004');
+  assert.strictEqual(R.refNo({ id: 4, ref_no: null }), 'JV-004');
 });
 
 test('liquidate: Finance only, only after release', () => {
@@ -101,7 +101,7 @@ test('who can see a request', () => {
 test('dashboard stats and reference numbers', () => {
   const rows = [{ status: 'RELEASED', total: '3500.00', actions: [] }, { status: 'PENDING_FINANCE', total: '10', actions: ['approve'] }, { status: 'RETURNED', total: '5', actions: [] }];
   assert.deepStrictEqual(R.dashboardStats(rows), { needs: 1, inProgress: 1, released: 1, releasedTotal: 3500 });
-  assert.strictEqual(R.refNo(4), 'BR-004');
+  assert.strictEqual(R.refNo(4), 'JV-004');
   assert.strictEqual(R.dashboardStats([{ status: 'LIQUIDATED', total: '10', actions: [] }]).released, 1);
 });
 

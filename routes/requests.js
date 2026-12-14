@@ -234,7 +234,11 @@ router.get('/requests/:id', requireLogin, wrap(async (req, res) => {
   r.actions = R.actionsFor(req.user, r);
   const releasedBy = history.find((h) => h.action === 'RELEASED') || null;
   const liquidatedBy = [...history].reverse().find((h) => h.action === 'LIQUIDATED') || null;
+  const [similar] = await pool.query(
+    "SELECT id, ref_no FROM requests WHERE id <> ? AND jo_no = ? AND total = ? AND status <> 'RETURNED' AND ABS(DATEDIFF(created_at, ?)) <= 30 LIMIT 5",
+    [id, r.jo_no, r.total, r.created_at]);
   res.render('request-detail', {
+    similar,
     r, items, history, releasedBy, liquidatedBy, ROLES, attachments: await attachmentsOf(id),
     hasPhotos: items.some((i) => i.photo_file), canEdit: r.status === 'RETURNED' && r.requester_id === req.user.id,
   });

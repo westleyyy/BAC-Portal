@@ -13,6 +13,13 @@ const R = require('../lib/requests');
     await pool.query('ALTER TABLE users ADD COLUMN frozen TINYINT(1) NOT NULL DEFAULT 0 AFTER approved');
     console.log('Added the "frozen" column to users.');
   }
+  await pool.query(`CREATE TABLE IF NOT EXISTS jo_history (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    old_jo VARCHAR(30) NOT NULL,
+    new_jo VARCHAR(30) NOT NULL,
+    actor_id INT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB`);
   await pool.query(`CREATE TABLE IF NOT EXISTS request_attachments (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     request_id INT UNSIGNED NOT NULL,
