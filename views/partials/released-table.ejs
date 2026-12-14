@@ -6,7 +6,7 @@
     <thead><tr><th>Ref No.</th><th>Project name</th><th>Requester</th><th>Purpose</th><th class="num">Amount</th><th>Released</th><th>Status</th><th><span class="sr">View details</span></th></tr></thead>
     <tbody>
     <% rows.slice(0, 10).forEach(function (r) { %>
-      <tr>
+      <tr data-href="/requests/<%= r.id %>">
         <td class="amt"><strong><%= refNo(r) %></strong></td>
         <td><%= r.project_name || '-' %></td>
         <td><%= r.requester_name %><small class="muted"><%= ROLES[r.requester_role] %></small></td>
@@ -14,7 +14,7 @@
         <td class="num"><%= money(r.total) %></td>
         <td><%= r.released_at ? fmtDate(r.released_at) : '-' %></td>
         <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
-        <td><a class="btn small" href="/requests/<%= r.id %>">View details</a></td>
+        <td><a class="btn small outline" href="/requests/<%= r.id %>">View details</a></td>
       </tr>
     <% }) %>
     </tbody>

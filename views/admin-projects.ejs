@@ -39,32 +39,28 @@
     <% } else { %>
     <div class="tw">
       <table>
-        <thead><tr><th>JO No.</th><th>Project name and AG No.</th><th>Requests</th><th><span class="sr">Delete</span></th></tr></thead>
+        <thead><tr><th>JO No.</th><th>Project name</th><th>AG No.</th><th class="num">Requests</th><th><span class="sr">Actions</span></th></tr></thead>
         <tbody>
-        <% projects.forEach(function (p) { %>
+        <% projects.forEach(function (p) { var f = 'project-' + p.id; %>
           <tr>
-            <td class="amt">
-              <input class="jo-input" name="jo_no" value="<%= p.jo_no %>" form="project-<%= p.id %>" maxlength="20" inputmode="numeric" required aria-label="JO No. <%= p.jo_no %>">
-            </td>
-            <td>
-              <form id="project-<%= p.id %>" method="post" action="/admin/projects/<%= p.id %>" class="inline">
-                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <input name="project_name" value="<%= p.project_name %>" maxlength="150" required aria-label="Project name for <%= p.jo_no %>">
-                <select name="ag_no" aria-label="AG No. for <%= p.jo_no %>">
-                  <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>" <%= p.ag_no === g ? 'selected' : '' %>>AG <%= g %></option><% }) %>
-                </select>
-                <button class="btn outline small" type="submit">Save</button>
-              </form>
-            </td>
+            <td><input class="jo-input" name="jo_no" value="<%= p.jo_no %>" form="<%= f %>" maxlength="20" inputmode="numeric" required aria-label="JO No. <%= p.jo_no %>"></td>
+            <td><input name="project_name" value="<%= p.project_name %>" form="<%= f %>" maxlength="150" required aria-label="Project name for <%= p.jo_no %>"></td>
+            <td><select name="ag_no" form="<%= f %>" aria-label="AG No. for <%= p.jo_no %>">
+              <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>" <%= p.ag_no === g ? 'selected' : '' %>>AG <%= g %></option><% }) %>
+            </select></td>
             <td class="num"><%= p.used %></td>
-            <td>
+            <td><div class="actions">
+              <form id="<%= f %>" method="post" action="/admin/projects/<%= p.id %>">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button class="btn small" type="submit" data-save>Save</button>
+              </form>
               <% if (!p.used) { %>
-              <form method="post" action="/admin/projects/<%= p.id %>/delete" class="inline" data-confirm="Delete <%= p.jo_no %>?">
+              <form method="post" action="/admin/projects/<%= p.id %>/delete" data-confirm="Delete <%= p.jo_no %>?">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                 <button class="btn small danger" type="submit">Delete</button>
               </form>
-              <% } else { %><small class="muted">In use</small><% } %>
-            </td>
+              <% } else { %><span class="chip no">In use</span><% } %>
+            </div></td>
           </tr>
         <% }) %>
         </tbody>

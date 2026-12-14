@@ -5,6 +5,7 @@
   <h1><%= refNo(r) %> <span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></h1>
   <p class="muted"><%= r.request_type %><%= r.jo_no ? ' | ' + r.jo_no : '' %><%= r.project_name ? ' | ' + r.project_name : '' %></p>
   <%- include('partials/messages') %>
+  <%- include('partials/progress') %>
 
   <% if (r.status === 'RETURNED' && r.return_remarks) { %>
     <div class="alert warn" role="status"><strong>Returned with remarks:</strong> <%= r.return_remarks %></div>

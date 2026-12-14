@@ -147,3 +147,37 @@ a.stat em{display:block;font-style:normal;font-size:12px;color:var(--pt);margin-
 .req-star{color:var(--m)}
 .badge.inline{margin-left:8px;vertical-align:middle}
 .jo-input{width:110px}
+
+/* ---- UI upgrade ---- */
+td{vertical-align:middle}td small.muted{margin:2px 0 0}
+tr[data-href]{cursor:pointer}tr[data-href]:hover{background:rgba(66,48,145,.07)}
+.progress{display:flex;list-style:none;margin:0 0 20px;padding:0;gap:4px}
+.progress li{flex:1;min-width:0;padding-top:8px;border-top:5px solid var(--bd);font-size:12px;color:var(--mu)}
+.progress li.done{border-color:var(--p);color:var(--tx)}
+.progress li.done::after{content:" \2713"}
+.progress li.now{border-color:var(--m);color:var(--tx);font-weight:700}
+.stat.primary,.stat.primary em{background:var(--p);color:#fff}
+.stat.primary{grid-column:1/-1;border-left-color:var(--m)}.stat.primary b{font-size:36px}.stat.primary span{color:#fff}
+@media (max-width:640px){
+  table.stack thead{position:absolute;left:-9999px}
+  table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:100%}
+  table.stack tr{padding:8px 0;border-bottom:2px solid var(--bd)}
+  table.stack td{border:0;padding:4px 14px;text-align:left;white-space:normal;min-width:0}
+  table.stack td[data-label]::before{content:attr(data-label);display:block;font-size:12px;color:var(--mu)}
+  table.stack .jo-input{width:100%}
+}
+
+/* ---- Login ---- */
+.login{display:grid;grid-template-columns:1fr 1fr;min-height:100vh}
+.login-brand{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:40px;background:linear-gradient(150deg,#423091,#E40387);color:#fff;text-align:center}
+.login-brand p{max-width:320px;margin:0;font-size:18px}
+.login-plate{background:#fff;border-radius:18px;padding:24px 28px}
+.login-plate img{display:block;width:280px;max-width:100%}
+.login-form{width:100%;max-width:400px;margin:auto;padding:40px 24px}
+.caps{color:var(--pt);font-weight:700}
+@media (max-width:760px){
+  .login{grid-template-columns:1fr;align-content:start;min-height:0}
+  .login-brand{gap:12px;padding:64px 20px 24px}
+  .login-brand p{font-size:15px}
+  .login-plate{padding:14px 18px}.login-plate img{width:200px}
+}

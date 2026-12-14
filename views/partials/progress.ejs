@@ -1,0 +1,8 @@
+<% var at = { PENDING_APPROVAL: 'Approval', PENDING_GM: 'GM', PENDING_FINANCE: 'Finance', PENDING_RELEASE: 'Release', RETURNED: '' }[r.status];
+   var steps = ['Approval', 'GM', 'Finance', 'Release', 'Liquidation'].filter(function (s) { return s !== 'GM' || r.approver_role === 'AM' || at === 'GM'; });
+   var now = r.status === 'LIQUIDATED' ? steps.length : steps.indexOf(at === undefined ? 'Liquidation' : at); %>
+<% if (r.status !== 'RETURNED') { %>
+<ol class="progress" aria-label="Request progress">
+  <% steps.forEach(function (s, i) { %><li class="<%= i < now ? 'done' : i === now ? 'now' : '' %>" <%- i === now ? 'aria-current="step"' : '' %>><%= s %><span class="sr"><%= i < now ? ' done' : '' %></span></li><% }) %>
+</ol>
+<% } %>

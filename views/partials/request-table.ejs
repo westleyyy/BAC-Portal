@@ -4,20 +4,17 @@
 <% } else { %>
 <div class="tw">
   <table>
-    <thead><tr><th>Ref No.</th><th>Type</th><th>JO No.</th><th>Project name</th><th>Requester</th><th>Purpose</th><th>Amount</th><th>Status</th><% if (locals.showWhere) { %><th>Where it is</th><% } %><th><span class="sr">View details</span></th></tr></thead>
+    <thead><tr><th>Ref No.</th><th>Project and purpose</th><th>Requester</th><th>Amount</th><th>Status</th><% if (locals.showWhere) { %><th>Where it is</th><% } %><th><span class="sr">View details</span></th></tr></thead>
     <tbody>
     <% rows.forEach(function (r) { %>
-      <tr data-search="<%= [r.jo_no, r.project_name, refNo(r)].join(' ').toLowerCase() %>">
-        <td class="amt"><strong><%= refNo(r) %></strong></td>
-        <td><%= r.request_type %></td>
-        <td class="amt"><%= r.jo_no || '-' %></td>
-        <td><%= r.project_name || '-' %></td>
+      <tr data-href="/requests/<%= r.id %>" data-search="<%= [r.jo_no, r.project_name, refNo(r)].join(' ').toLowerCase() %>">
+        <td class="amt"><strong><%= refNo(r) %></strong><small class="muted">JO <%= r.jo_no || '-' %></small></td>
+        <td class="purpose"><%= r.project_name || '-' %><small class="muted"><%= r.request_type %>: <%= r.purpose %></small></td>
         <td><%= r.requester_name %><small class="muted"><%= ROLES[r.requester_role] %></small></td>
-        <td class="purpose"><%= r.purpose %></td>
         <td class="amt"><%= money(r.total) %></td>
         <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
         <% if (locals.showWhere) { %><td><%= whereIs(r, ROLES, currentUser.id) %></td><% } %>
-        <td><a class="btn small" href="/requests/<%= r.id %>">View details</a></td>
+        <td><a class="btn small outline" href="/requests/<%= r.id %>">View details</a></td>
       </tr>
     <% }) %>
     </tbody>

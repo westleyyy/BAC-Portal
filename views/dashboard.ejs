@@ -41,7 +41,7 @@
               <td class="num"><%= money(r.total) %></td>
               <td><%= whereIs(r, ROLES, currentUser.id) %></td>
               <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
-              <td><div class="actions"><% if (r.status === 'RETURNED') { %><a class="btn small outline" href="/requests/<%= r.id %>/edit">Edit</a><% } %><a class="btn small" href="/requests/<%= r.id %>">View details</a></div></td>
+              <td><div class="actions"><% if (r.status === 'RETURNED') { %><a class="btn small outline" href="/requests/<%= r.id %>/edit">Edit</a><% } %><a class="btn small outline" href="/requests/<%= r.id %>">View details</a></div></td>
             </tr>
           <% }) %>
         </tbody>
@@ -57,7 +57,7 @@
 
 <% } else { %>
   <div class="stats">
-    <a class="stat" href="/dashboard/list/needs"><b><%= stats.needs %></b><span>Needs your action</span><em>View list</em></a>
+    <a class="stat primary" href="/dashboard/list/needs"><b><%= stats.needs %></b><span>Needs your action</span><em>View list</em></a>
     <a class="stat" href="/dashboard/list/progress"><b><%= stats.inProgress %></b><span>In progress</span><em>View list</em></a>
     <a class="stat" href="/dashboard/list/released"><b><%= stats.released %></b><span>Released</span><em>View list</em></a>
     <a class="stat" href="/dashboard/list/budget"><b><%= money(stats.releasedTotal) %></b><span>Budget released</span><em>View list</em></a>

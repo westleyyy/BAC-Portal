@@ -1,20 +1,27 @@
 <%- include('partials/head', { title: 'Log in' }) %>
-<main class="auth-card">
-  <img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="auth-logo">
-  <h1>Welcome back</h1>
-  <p class="muted">Log in with your Gmail or username.</p>
-  <%- include('partials/messages') %>
-  <form method="post" action="/login" novalidate>
-    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-    <label for="identifier">Gmail or username</label>
-    <input id="identifier" name="identifier" type="text" autocomplete="username" required value="<%= identifier %>">
+<main class="login">
+  <div class="login-brand">
+    <div class="login-plate"><img src="/img/logo.png" alt="Brand Ambassadors, be heard."></div>
+    <p>Budget and payment requests, from approval to liquidation.</p>
+  </div>
+  <div class="login-form">
+    <h1>Log in to the request portal</h1>
+    <p class="muted">Use your Gmail or username.</p>
+    <%- include('partials/messages') %>
+    <form method="post" action="/login" id="login-form" novalidate>
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label for="identifier">Gmail or username</label>
+      <input id="identifier" name="identifier" type="text" autocomplete="username" required value="<%= identifier %>" <%= identifier ? '' : 'autofocus' %>>
 
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required <%= identifier ? 'autofocus' : '' %>>
+      <small id="caps" class="caps" role="status" hidden>Caps Lock is on.</small>
 
-    <p class="forgot"><a href="/forgot-password">Forgot password?</a></p>
-    <button type="submit" class="btn">Log in</button>
-  </form>
-  <p class="switch">New here? <a href="/register">Create an account</a></p>
+      <p class="forgot"><a href="/forgot-password">Forgot password?</a></p>
+      <button type="submit" class="btn">Log in</button>
+    </form>
+    <p class="switch">New here? <a href="/register">Create an account</a><small>New accounts may need the Web Admin’s approval before you can log in.</small></p>
+  </div>
 </main>
+<script src="/js/login.js"></script>
 <%- include('partials/foot') %>
