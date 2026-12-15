@@ -146,7 +146,7 @@ a.stat em{display:block;font-style:normal;font-size:12px;color:var(--pt);margin-
 .readonly{background:rgba(66,48,145,.06)}
 .req-star{color:var(--m)}
 .badge.inline{margin-left:8px;vertical-align:middle}
-.jo-input{width:110px}
+.jo-input{width:110px}.budget-input{width:130px}.ag-select{min-width:92px}.neg{color:#c10270}
 
 /* Pending approvals: inline return form, liquidation and reports */
 .inline-return{margin-top:6px;font-size:13px}
@@ -173,7 +173,7 @@ tr[data-href]{cursor:pointer}tr[data-href]:hover{background:rgba(66,48,145,.07)}
   table.stack tr{padding:8px 0;border-bottom:2px solid var(--bd)}
   table.stack td{border:0;padding:4px 14px;text-align:left;white-space:normal;min-width:0}
   table.stack td[data-label]::before{content:attr(data-label);display:block;font-size:12px;color:var(--mu)}
-  table.stack .jo-input{width:100%}
+  table.stack .jo-input,table.stack .budget-input{width:100%}
 }
 
 /* ---- Login ---- */
@@ -190,3 +190,13 @@ tr[data-href]{cursor:pointer}tr[data-href]:hover{background:rgba(66,48,145,.07)}
   .login-brand p{font-size:15px}
   .login-plate{padding:14px 18px}.login-plate img{width:200px}
 }
+
+/* Live Philippine clock under the logo */
+.side-clock{font-size:12px;line-height:1.35;color:var(--mu);padding:8px 10px;border:1px solid var(--bd);border-radius:10px;font-variant-numeric:tabular-nums}
+.side-clock strong{display:block;color:var(--tx);font-size:18px;letter-spacing:.5px}
+@media (max-width:860px){.side-clock{order:3;padding:4px 8px}.side-clock strong{font-size:14px}}
+/* Status chips: released (amount to submit) and closed */
+.chip.release{background:rgba(20,140,80,.08);color:#12805a;border:1px dashed rgba(20,140,80,.45)}
+.chip.closed{background:rgba(60,60,60,.22);color:var(--tx)}
+.aging{font-size:12px;font-weight:700}.aging.soon{color:#c10270}
+.readonly-note{margin:4px 0 0;padding:10px 12px;border:1px solid var(--bd);border-radius:10px;background:rgba(66,48,145,.06)}

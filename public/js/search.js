@@ -1,4 +1,4 @@
-// Filters the request list as you type (JO No., project name, reference). Enter or Search also asks the server.
+// Filters a list as you type (Requests: JO No., project name, reference; Projects: JO No., project name). Enter or Search also asks the server.
 (function () {
   var box = document.getElementById('q');
   var rows = Array.prototype.slice.call(document.querySelectorAll('#results tr[data-search]'));
@@ -13,7 +13,8 @@
       if (ok) shown++;
     });
     none.hidden = shown > 0;
-    count.textContent = shown + ' request' + (shown === 1 ? '' : 's') + ' shown.';
+    var noun = count.getAttribute('data-noun');
+    count.textContent = noun ? shown + ' ' + noun : shown + ' request' + (shown === 1 ? '' : 's') + ' shown.';
   }
   box.addEventListener('input', run);
 })();

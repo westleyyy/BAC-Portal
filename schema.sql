@@ -37,20 +37,26 @@ CREATE TABLE IF NOT EXISTS requests (
   ref_seq         SMALLINT UNSIGNED NULL,                  -- running number under the JO No.
   ref_no          VARCHAR(40)  NULL,                       -- JB 3000-01
   requester_id    INT UNSIGNED NOT NULL,
-  approver_id     INT UNSIGNED NOT NULL,                  -- first-level approver (Account Manager or General Manager)
-  ae_reviewer_id  INT UNSIGNED NULL,                      -- Account Executive who reviews Project Supervisor / Base Leader requests first
-  liquidator_id   INT UNSIGNED NULL,                      -- person who submits the liquidation (NULL = the requester)
+  approver_id     INT UNSIGNED NULL,                      -- first-level approver (Account Manager); NULL for Account Manager and General Manager requests
+  ae_reviewer_id  INT UNSIGNED NULL,                      -- older requests only: Account Executive who reviewed a Project Supervisor / Base Leader request
+  liquidator_id   INT UNSIGNED NULL,                      -- always the requester now (kept for older requests)
+  activity_date   DATE NULL,                              -- required on the form; aging starts from it when it is after the release
   purpose         VARCHAR(1000) NOT NULL,
   total           DECIMAL(14,2) NOT NULL,
-  status          ENUM('PENDING_AE','PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','PENDING_LIQ_REVIEW','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL',
+  status          ENUM('PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','PENDING_AMOUNT_REVIEW','PENDING_LIQ_REVIEW','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED','CLOSED') NOT NULL DEFAULT 'PENDING_APPROVAL',
   return_remarks  VARCHAR(500) NULL,
-  liq_submitted_amount DECIMAL(14,2) NULL,                 -- amount spent, submitted by the liquidator with the receipts
-  liq_submitted_at TIMESTAMP NULL,
+  liq_submitted_amount DECIMAL(14,2) NULL,                 -- amount spent, submitted by the requester with the receipts
+  liq_submitted_at TIMESTAMP NULL,                         -- set once an amount was submitted: the request no longer ages
+  liq_approved_amount DECIMAL(14,2) NULL,                  -- amount approved by the AM (GM; Finance for a GM requester): counts in the JO's Budget Balance
+  liq_approved_at TIMESTAMP NULL,
+  aging_from      DATETIME NULL,                           -- set at release: the later of the release and the activity date
+  aging_warned    TINYINT(1) NOT NULL DEFAULT 0,           -- the day-15 warning was sent
   liquidated_amount DECIMAL(14,2) NULL,                    -- confirmed by Finance when liquidating
   balance         DECIMAL(14,2) NULL,                      -- released budget - liquidated amount (negative = overspent)
   created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_requests_status (status),
+  KEY idx_requests_aging (status, aging_from),
   UNIQUE KEY uq_requests_ref (jo_no, ref_seq),
   KEY idx_requests_requester (requester_id),
   KEY idx_requests_approver (approver_id),
@@ -83,8 +89,8 @@ CREATE TABLE IF NOT EXISTS request_items (
 CREATE TABLE IF NOT EXISTS request_history (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   request_id  INT UNSIGNED NOT NULL,
-  actor_id    INT UNSIGNED NOT NULL,
-  action      VARCHAR(20)  NOT NULL,                      -- SUBMITTED, APPROVED, GM_APPROVED, FINANCE_APPROVED, RETURNED, RESUBMITTED, RELEASED, LIQUIDATED
+  actor_id    INT UNSIGNED NULL,                          -- NULL = done by the system (for example CLOSED by the aging check)
+  action      VARCHAR(20)  NOT NULL,                      -- SUBMITTED, APPROVED, GM_APPROVED, FINANCE_APPROVED, RETURNED, RESUBMITTED, RELEASED, LIQ_SUBMITTED, AMOUNT_APPROVED, LIQUIDATED, CLOSED ...
   remarks     VARCHAR(500) NULL,
   created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_history_request (request_id),
@@ -110,6 +116,7 @@ CREATE TABLE IF NOT EXISTS projects (
   jo_no         VARCHAR(30)  NOT NULL,                     -- the number only, e.g. 3000
   project_name  VARCHAR(150) NOT NULL,
   ag_no         TINYINT UNSIGNED NOT NULL,                 -- 3, 4, 5 or 6
+  total_budget  DECIMAL(14,2) NULL,                        -- Total Budget Amount (NULL = not set); Budget Balance = this - approved amounts
   created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_projects_jo (jo_no),
   KEY idx_projects_ag (ag_no)
@@ -139,7 +146,7 @@ CREATE TABLE IF NOT EXISTS jo_history (
   CONSTRAINT fk_jo_history_actor FOREIGN KEY (actor_id) REFERENCES users (id)
 ) ENGINE=InnoDB;
 
--- ---------- Liquidation receipts uploaded by the assigned liquidator ----------
+-- ---------- Liquidation receipts uploaded by the requester with the amount spent ----------
 CREATE TABLE IF NOT EXISTS liquidation_receipts (
   id             INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   request_id     INT UNSIGNED NOT NULL,

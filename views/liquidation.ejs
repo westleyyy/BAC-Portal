@@ -2,7 +2,7 @@
 <%- include('partials/topbar') %>
 <main class="page">
   <h1>Liquidation</h1>
-  <p class="muted">Released budgets waiting for liquidation, balances being settled, and completed liquidations. The assigned liquidator submits the amount spent and the receipts; Finance confirms.</p>
+  <p class="muted">After the Admin releases a budget, the requester submits the amount spent with the receipts. The first-level approver checks it (and can edit it), then Finance confirms it and compares it with the released budget. Equal: liquidated. Over: the Admin releases a reimbursement. Under: the requester returns the unspent money to the Admin. A released request with no amount after <%= AGING_DAYS %> days is Closed.</p>
   <%- include('partials/messages') %>
   <% if (outstanding !== null) { %>
     <div class="alert <%= outstanding >= limitCents ? 'error' : 'success' %>" role="status">
@@ -14,7 +14,7 @@
   <% if (reimbursements.length && currentUser.role === 'ADMIN') { %>
   <section class="card">
     <h2>Reimbursements to pay <span class="tab-count"><%= reimbursements.length %></span></h2>
-    <p class="muted">Spending went over the released amount. Pay the difference to the requester.</p>
+    <p class="muted">Spending went over the released amount. Release the difference to the requester.</p>
     <div class="tw">
       <table>
         <thead><tr><th>Ref No.</th><th>Requester</th><th class="num">Released</th><th class="num">Spent</th><th class="num">To reimburse</th><th><span class="sr">Actions</span></th></tr></thead>
@@ -27,9 +27,9 @@
             <td class="num"><%= money(r.liquidated_amount) %></td>
             <td class="num"><strong><%= money(diff) %></strong></td>
             <td><div class="actions">
-              <form method="post" action="/requests/<%= r.id %>/topup" data-confirm="Pay a reimbursement of <%= money(diff) %> for <%= refNo(r) %>?">
+              <form method="post" action="/requests/<%= r.id %>/topup" data-confirm="Release a reimbursement of <%= money(diff) %> for <%= refNo(r) %>?">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="liquidation">
-                <button type="submit" class="btn small">Reimburse <%= money(diff) %></button>
+                <button type="submit" class="btn small">Release <%= money(diff) %></button>
               </form>
               <a class="btn small outline" href="/requests/<%= r.id %>">View details</a>
             </div></td>
@@ -42,24 +42,50 @@
   <% } %>
 
   <section class="card">
-    <h2>Waiting for liquidation <span class="tab-count"><%= waiting.length %></span></h2>
-    <% if (!waiting.length) { %>
-      <p class="empty">No released budgets are waiting for liquidation.</p>
+    <h2>Waiting for the amount spent <span class="tab-count"><%= toSubmit.length %></span></h2>
+    <% if (!toSubmit.length) { %>
+      <p class="empty">No released budgets are waiting for an amount.</p>
     <% } else { %>
     <div class="tw">
       <table>
-        <thead><tr><th>Ref No.</th><th>Project name</th><th>Requester</th><th>Liquidator</th><th class="num">Released</th><th>Released on</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead>
+        <thead><tr><th>Ref No.</th><th>Project name</th><th>Requester</th><th class="num">Released</th><th>Activity date</th><th>Aging</th><th><span class="sr">Actions</span></th></tr></thead>
         <tbody>
-        <% waiting.forEach(function (r) { %>
+        <% toSubmit.forEach(function (r) { var a = agingOf(r); %>
           <tr>
             <td class="amt"><strong><%= refNo(r) %></strong></td>
             <td><%= r.project_name || '-' %></td>
             <td><%= r.requester_name %><small class="muted"><%= ROLES[r.requester_role] %></small></td>
-            <td><%= r.liquidator_name %></td>
             <td class="num"><%= money(r.total) %></td>
-            <td><%= r.released_at ? fmtDate(r.released_at) : '-' %></td>
-            <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span><% if (r.status === 'PENDING_LIQ_REVIEW') { %><small class="muted">Spent <%= money(r.liq_submitted_amount) %></small><% } %></td>
-            <td><a class="btn small" href="/requests/<%= r.id %>#return"><%= r.actions.includes('submitliq') ? 'Submit liquidation' : r.actions.includes('liquidate') ? 'Confirm' : 'View details' %></a></td>
+            <td><%= r.activity_ymd || '-' %></td>
+            <td><% if (a) { %><span class="aging <%= a.warned ? 'soon' : '' %>">Day <%= Math.min(a.day, AGING_DAYS) %> of <%= AGING_DAYS %></span><small class="muted">Closes <%= fmtDate(a.closesAt) %></small><% } else { %><span class="muted">Amount was submitted<%= r.return_remarks ? ', returned for correction' : '' %></span><% } %></td>
+            <td><a class="btn small" href="/requests/<%= r.id %>#return"><%= r.actions.includes('submitliq') ? 'Submit amount' : 'View details' %></a></td>
+          </tr>
+        <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% } %>
+  </section>
+
+  <section class="card">
+    <h2>Amount being reviewed <span class="tab-count"><%= inReview.length %></span></h2>
+    <% if (!inReview.length) { %>
+      <p class="empty">No amounts waiting for review or confirmation.</p>
+    <% } else { %>
+    <div class="tw">
+      <table>
+        <thead><tr><th>Ref No.</th><th>Requester</th><th class="num">Released</th><th class="num">Submitted</th><th class="num">Approved</th><th>Status</th><th>Where it is</th><th><span class="sr">Actions</span></th></tr></thead>
+        <tbody>
+        <% inReview.forEach(function (r) { %>
+          <tr>
+            <td class="amt"><strong><%= refNo(r) %></strong></td>
+            <td><%= r.requester_name %><small class="muted"><%= ROLES[r.requester_role] %></small></td>
+            <td class="num"><%= money(r.total) %></td>
+            <td class="num"><%= money(r.liq_submitted_amount) %></td>
+            <td class="num"><%= r.liq_approved_amount == null ? '-' : money(r.liq_approved_amount) %></td>
+            <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
+            <td><%= whereIs(r, ROLES, currentUser.id) %></td>
+            <td><a class="btn small" href="/requests/<%= r.id %>#return"><%= r.actions.includes('amountok') ? 'Review amount' : r.actions.includes('liquidate') ? 'Confirm' : 'View details' %></a></td>
           </tr>
         <% }) %>
         </tbody>
@@ -71,7 +97,7 @@
   <% if (settling.length) { %>
   <section class="card">
     <h2>Balance being settled <span class="tab-count"><%= settling.length %></span></h2>
-    <p class="muted">Finance liquidated these; a reimbursement or an unspent balance is still being settled.</p>
+    <p class="muted">Finance confirmed these; a reimbursement or unspent money is still being settled.</p>
     <%- include('partials/request-table', { rows: settling, showWhere: true }) %>
   </section>
   <% } %>
@@ -83,14 +109,14 @@
     <% } else { %>
     <div class="tw">
       <table>
-        <thead><tr><th>Ref No.</th><th>Project name</th><th>Requester</th><th>Liquidator</th><th class="num">Released</th><th class="num">Liquidated</th><th class="num">Balance</th><th>Liquidated on</th><th><span class="sr">View details</span></th></tr></thead>
+        <thead><tr><th>Ref No.</th><th>Project name</th><th>Requester</th><th>Activity date</th><th class="num">Released</th><th class="num">Liquidated</th><th class="num">Balance</th><th>Liquidated on</th><th><span class="sr">View details</span></th></tr></thead>
         <tbody>
         <% completed.forEach(function (r) { var b = Number(r.balance || 0); %>
           <tr>
             <td class="amt"><strong><%= refNo(r) %></strong></td>
             <td><%= r.project_name || '-' %></td>
             <td><%= r.requester_name %></td>
-            <td><%= r.liquidator_name %></td>
+            <td><%= r.activity_ymd || '-' %></td>
             <td class="num"><%= money(r.total) %></td>
             <td class="num"><%= r.liquidated_amount == null ? '-' : money(r.liquidated_amount) %></td>
             <td class="num"><%= b === 0 ? money(0) : (b < 0 ? 'Reimbursed ' : 'Returned ') + money(Math.abs(b)) %></td>
@@ -104,5 +130,12 @@
     <% if (completed.length >= 100) { %><p class="muted" style="margin-top:12px">Showing the latest 100. Use Reports to download everything.</p><% } %>
     <% } %>
   </section>
+  <% if (closed.length) { %>
+  <section class="card">
+    <h2>Closed <span class="tab-count"><%= closed.length %></span></h2>
+    <p class="muted">No amount spent was submitted within <%= AGING_DAYS %> days. These are read-only and cannot be reopened; Finance settles the released money outside the portal.</p>
+    <%- include('partials/request-table', { rows: closed }) %>
+  </section>
+  <% } %>
 </main>
 <%- include('partials/foot') %>

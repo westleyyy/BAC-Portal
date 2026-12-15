@@ -6,6 +6,46 @@ require('dotenv').config();
 const pool = require('../config/db');
 const R = require('../lib/requests');
 
+const STATUS_ALL = "ENUM('PENDING_AE','PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','PENDING_AMOUNT_REVIEW','PENDING_LIQ_REVIEW','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED','CLOSED')";
+const STATUS_NOW = "ENUM('PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','PENDING_AMOUNT_REVIEW','PENDING_LIQ_REVIEW','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED','CLOSED')";
+
+// ---- December 2026: requester liquidation, Budget Balance, activity date and 30-day aging (same as migrations/2026-12-requester-liquidation.sql) ----
+async function requesterLiquidation(hasCol) {
+  const hasIndex = async (table, name) => (await pool.query(
+    'SELECT COUNT(*) AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?', [table, name]))[0][0].n > 0;
+  // Account Manager and General Manager requests have no first-level approver; the aging check writes history as the system.
+  await pool.query('ALTER TABLE requests MODIFY approver_id INT UNSIGNED NULL');
+  await pool.query('ALTER TABLE request_history MODIFY actor_id INT UNSIGNED NULL');
+  if (!(await hasCol('requests', 'activity_date'))) await pool.query('ALTER TABLE requests ADD COLUMN activity_date DATE NULL AFTER liquidator_id');
+  if (!(await hasCol('requests', 'liq_approved_amount'))) await pool.query('ALTER TABLE requests ADD COLUMN liq_approved_amount DECIMAL(14,2) NULL AFTER liq_submitted_at');
+  if (!(await hasCol('requests', 'liq_approved_at'))) await pool.query('ALTER TABLE requests ADD COLUMN liq_approved_at TIMESTAMP NULL AFTER liq_approved_amount');
+  if (!(await hasCol('requests', 'aging_from'))) await pool.query('ALTER TABLE requests ADD COLUMN aging_from DATETIME NULL AFTER liq_approved_at');
+  if (!(await hasCol('requests', 'aging_warned'))) await pool.query('ALTER TABLE requests ADD COLUMN aging_warned TINYINT(1) NOT NULL DEFAULT 0 AFTER aging_from');
+  if (!(await hasIndex('requests', 'idx_requests_aging'))) await pool.query('ALTER TABLE requests ADD KEY idx_requests_aging (status, aging_from)');
+  if (!(await hasCol('projects', 'total_budget'))) await pool.query('ALTER TABLE projects ADD COLUMN total_budget DECIMAL(14,2) NULL AFTER ag_no');
+
+  // The AE review step is gone: requests waiting for an AE move to their Account Manager.
+  const [ae] = await pool.query("SELECT id FROM requests WHERE status = 'PENDING_AE'");
+  for (const r of ae) {
+    await pool.query("UPDATE requests SET status = 'PENDING_APPROVAL', ae_reviewer_id = NULL, updated_at = updated_at WHERE id = ? AND status = 'PENDING_AE'", [r.id]);
+    await pool.query("INSERT INTO request_history (request_id, actor_id, action, remarks) VALUES (?, NULL, 'AE_MOVED', 'The Account Executive review step was removed. The request moved to its Account Manager.')", [r.id]);
+  }
+  if (ae.length) console.log(`${ae.length} request(s) waiting for an AE review moved to their Account Manager.`);
+  await pool.query(`ALTER TABLE requests MODIFY status ${STATUS_NOW} NOT NULL DEFAULT 'PENDING_APPROVAL'`);
+
+  // Every request is liquidated by its requester.
+  const [lq] = await pool.query('UPDATE requests SET liquidator_id = requester_id, updated_at = updated_at WHERE liquidator_id IS NULL OR liquidator_id <> requester_id');
+  if (lq.affectedRows) console.log(`${lq.affectedRows} request(s) now have their requester as liquidator.`);
+  // Budget Balance: liquidated requests (and those being settled) count at their final amount; amounts Finance has not
+  // confirmed yet count as if the AM already approved them (they stay with Finance).
+  const [bb] = await pool.query('UPDATE requests SET liq_approved_amount = liquidated_amount, liq_approved_at = COALESCE(liq_approved_at, updated_at), updated_at = updated_at WHERE liquidated_amount IS NOT NULL AND liq_approved_amount IS NULL');
+  const [fr] = await pool.query("UPDATE requests SET liq_approved_amount = liq_submitted_amount, liq_approved_at = COALESCE(liq_approved_at, NOW()), updated_at = updated_at WHERE status = 'PENDING_LIQ_REVIEW' AND liq_approved_amount IS NULL AND liq_submitted_amount IS NOT NULL");
+  if (bb.affectedRows || fr.affectedRows) console.log(`Budget Balance: ${bb.affectedRows} liquidated request(s) and ${fr.affectedRows} request(s) waiting for Finance now count in their JO.`);
+  // Aging: requests already Released get a fresh 30 days from today.
+  const [ag] = await pool.query("UPDATE requests SET aging_from = NOW(), aging_warned = 0, updated_at = updated_at WHERE status = 'RELEASED' AND aging_from IS NULL");
+  if (ag.affectedRows) console.log(`${ag.affectedRows} released request(s) get ${R.AGING_DAYS} days from today to submit the amount spent.`);
+}
+
 (async () => {
   await pool.query("ALTER TABLE users MODIFY role ENUM('AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN','WEBADMIN') NOT NULL DEFAULT 'AE'");
   const [[col]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'frozen'");
@@ -32,7 +72,9 @@ const R = require('../lib/requests');
     console.log(`Request types are now Budget Request / Payment Request (${m.affectedRows} old request(s) became Payment Request).`);
   }
   // Statuses: PENDING_GM (Account Manager approvals also go through a General Manager) and LIQUIDATED (Finance, after release)
-  await pool.query("ALTER TABLE requests MODIFY status ENUM('PENDING_AE','PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','PENDING_LIQ_REVIEW','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL'");
+  // (every status ever used, so this also works on a database that already has the December requester-liquidation update;
+  //  PENDING_AE is removed again further down)
+  await pool.query(`ALTER TABLE requests MODIFY status ${STATUS_ALL} NOT NULL DEFAULT 'PENDING_APPROVAL'`);
 
   // ---- JO No. / project name / AG No., reference numbers and notifications ----
   const hasCol = async (table, col) => (await pool.query(
@@ -126,6 +168,7 @@ const R = require('../lib/requests');
   ) ENGINE=InnoDB`);
   const [jv] = await pool.query("UPDATE requests SET ref_no = CONCAT('JV', SUBSTRING(ref_no, 3)), updated_at = updated_at WHERE ref_no LIKE 'JB %' OR ref_no LIKE 'BR-%'");
   if (jv.affectedRows) console.log(`${jv.affectedRows} reference number(s) renamed to JV.`);
+  await requesterLiquidation(hasCol);
   // "Needs your action" items are now read live by the bell. Old stored copies would be counted twice, so mark them read once.
   await pool.query(`UPDATE notifications SET is_read = 1 WHERE is_read = 0 AND (message LIKE '%needs your approval%' OR message LIKE '%needs General Manager approval%'
     OR message LIKE '%is ready for Finance review%' OR message LIKE '%is ready for budget release%' OR message LIKE '%was resubmitted%'

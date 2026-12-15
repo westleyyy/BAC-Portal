@@ -1,53 +1,40 @@
 <%- include('partials/head', { title: 'Projects' }) %>
 <%- include('partials/topbar') %>
 <main class="page">
-  <h1>Projects</h1>
-  <p class="muted">Each JO No. belongs to one AG group. People in that group can choose it when they make a request, and its project name fills in by itself.</p>
+  <div class="page-head">
+    <div>
+      <h1>Projects</h1>
+      <p class="muted" id="shown-count" data-noun="JO No."><%= projects.length %> JO No.<%= q ? ' for "' + q + '"' : '' %></p>
+    </div>
+    <a class="btn narrow-btn" href="/admin/projects/new">+ JO No.</a>
+  </div>
   <%- include('partials/messages') %>
 
-  <section class="card">
-    <h2>Add a JO No.</h2>
-    <form method="post" action="/admin/projects" id="add-project">
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-      <div class="row3">
-        <div>
-          <label for="jo_no">JO No.</label>
-          <input name="jo_no" id="jo_no" required maxlength="20" inputmode="numeric" placeholder="3000">
-          <small class="muted">Numbers only. Reference numbers become JV 3000-01.</small>
-        </div>
-        <div>
-          <label for="project_name">Project name</label>
-          <input name="project_name" id="project_name" required maxlength="150">
-        </div>
-        <div>
-          <label for="ag_no">AG No.</label>
-          <select name="ag_no" id="ag_no" required>
-            <option value="">Select AG No.</option>
-            <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>">AG <%= g %></option><% }) %>
-          </select>
-          <small class="muted">Choose the group that can use this JO No.</small>
-        </div>
-      </div>
-      <button type="submit" class="btn narrow-btn">Add project</button>
-    </form>
-  </section>
+  <form class="search" method="get" action="/admin/projects" role="search">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <label for="q" class="sr">Search by JO No. or project name</label>
+    <input type="search" name="q" id="q" value="<%= q %>" placeholder="Search JO No. or project name" autocomplete="off" maxlength="100">
+    <button type="submit" class="btn small">Search</button>
+  </form>
 
-  <section class="card">
-    <h2>JO numbers (<%= projects.length %>)</h2>
+  <section class="card" id="results">
     <% if (!projects.length) { %>
-      <p class="empty">No projects yet. Add the first JO No. above.</p>
+      <p class="empty"><%= q ? 'No JO No. matches your search.' : 'No projects yet.' %></p>
     <% } else { %>
     <div class="tw">
       <table>
-        <thead><tr><th>JO No.</th><th>Project name</th><th>AG No.</th><th class="num">Requests</th><th><span class="sr">Actions</span></th></tr></thead>
+        <thead><tr><th>JO No.</th><th>Project name</th><th>AG No.</th><th>Total Budget Amount</th><th class="num">Used</th><th class="num">Budget Balance</th><th class="num">Requests</th><th><span class="sr">Actions</span></th></tr></thead>
         <tbody>
         <% projects.forEach(function (p) { var f = 'project-' + p.id; %>
-          <tr>
+          <tr data-search="<%= [p.jo_no, p.project_name].join(' ').toLowerCase() %>">
             <td><input class="jo-input" name="jo_no" value="<%= p.jo_no %>" form="<%= f %>" maxlength="20" inputmode="numeric" required aria-label="JO No. <%= p.jo_no %>"></td>
             <td><input name="project_name" value="<%= p.project_name %>" form="<%= f %>" maxlength="150" required aria-label="Project name for <%= p.jo_no %>"></td>
-            <td><select name="ag_no" form="<%= f %>" aria-label="AG No. for <%= p.jo_no %>">
+            <td><select class="ag-select" name="ag_no" form="<%= f %>" aria-label="AG No. for <%= p.jo_no %>">
               <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>" <%= p.ag_no === g ? 'selected' : '' %>>AG <%= g %></option><% }) %>
             </select></td>
+            <td><input class="budget-input" name="total_budget" value="<%= p.total_budget == null ? '' : Number(p.total_budget).toFixed(2) %>" form="<%= f %>" maxlength="20" inputmode="decimal" placeholder="Not set" aria-label="Total Budget Amount for <%= p.jo_no %>"></td>
+            <td class="num"><%= money(p.spent) %></td>
+            <td class="num"><% if (p.balance === null) { %><span class="muted">Not set</span><% } else { %><strong class="<%= p.balance < 0 ? 'neg' : '' %>"><%= p.balance < 0 ? '-' + money(-p.balance) : money(p.balance) %></strong><% } %></td>
             <td class="num"><%= p.used %></td>
             <td><div class="actions">
               <form id="<%= f %>" method="post" action="/admin/projects/<%= p.id %>">
@@ -66,6 +53,7 @@
         </tbody>
       </table>
     </div>
+    <p class="empty" id="no-match" hidden>No JO No. matches your search.</p>
     <% } %>
   </section>
   <% if (renames.length) { %>
@@ -77,4 +65,5 @@
   </section>
   <% } %>
 </main>
+<script src="/js/search.js"></script>
 <%- include('partials/foot') %>

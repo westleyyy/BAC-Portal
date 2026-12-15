@@ -1,7 +1,7 @@
 const express = require('express');
 const pool = require('../config/db');
 const { ROLES, ROLE_KEYS } = require('../lib/roles');
-const { AG_GROUPS, normalizeJo } = require('../lib/requests');
+const { AG_GROUPS, DONE, normalizeJo, budgetBalance } = require('../lib/requests');
 const { wrap, requireLogin, requireRole } = require('../middleware/security');
 
 const router = express.Router();
@@ -29,12 +29,25 @@ router.post('/users/:id/ag', wrap(async (req, res) => {
 }));
 
 // ---------- Projects: JO No., project name, AG No. ----------
+const DONE_SQL = "'" + DONE.join("','") + "'";
+// Projects list, with a search bar (JO No., project name) like the Requests page.
+// Budget Balance = Total Budget Amount - what the JO's requests use: the released amount from the moment a budget is released,
+// replaced by the approved amount spent once the liquidation is approved (an under-spend adds back, an over-spend takes more).
 router.get('/projects', wrap(async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 100);
+  const like = '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
   const [projects] = await pool.query(
-    'SELECT p.id, p.jo_no, p.project_name, p.ag_no, (SELECT COUNT(*) FROM requests r WHERE r.jo_no = p.jo_no) AS used FROM projects p ORDER BY p.ag_no, p.jo_no');
+    `SELECT p.id, p.jo_no, p.project_name, p.ag_no, p.total_budget,
+       (SELECT COUNT(*) FROM requests r WHERE r.jo_no = p.jo_no) AS used,
+       (SELECT COALESCE(SUM(CASE WHEN r.liq_approved_amount IS NOT NULL THEN r.liq_approved_amount WHEN r.status IN (${DONE_SQL}) THEN r.total ELSE 0 END), 0)
+          FROM requests r WHERE r.jo_no = p.jo_no) AS spent
+     FROM projects p ${q ? 'WHERE p.jo_no LIKE ? OR p.project_name LIKE ?' : ''} ORDER BY p.ag_no, p.jo_no`, q ? [like, like] : []);
+  projects.forEach((p) => { p.balance = budgetBalance(p.total_budget, p.spent); });
   const [renames] = await pool.query('SELECT h.old_jo, h.new_jo, h.created_at, u.full_name FROM jo_history h JOIN users u ON u.id = h.actor_id ORDER BY h.id DESC LIMIT 50');
-  res.render('admin-projects', { projects, renames, AG_GROUPS });
+  res.render('admin-projects', { projects, renames, AG_GROUPS, q });
 }));
+// Add a JO No. on its own page, opened from the Projects list (like New request).
+router.get('/projects/new', (req, res) => res.render('admin-project-new', { AG_GROUPS }));
 
 // Checks the form. The Web Admin picks the AG No. (it is not taken from the JO No.).
 function readProject(body, needJo) {
@@ -45,16 +58,24 @@ function readProject(body, needJo) {
   if (!name || name.length > 150) errors.push('Enter a project name (150 characters max).');
   let ag = body.ag_no === '' || body.ag_no === undefined ? null : Number(body.ag_no);
   if (!AG_GROUPS.includes(ag)) { errors.push('Choose an AG No. (3, 4, 5 or 6).'); ag = null; }
-  return { errors, jo, name, ag };
+  // Total Budget Amount: optional (blank = not set yet). Only shown; nothing is blocked when the balance runs out.
+  const rawBudget = String(body.total_budget == null ? '' : body.total_budget).trim();
+  let budget = null;
+  if (rawBudget) {
+    const plain = rawBudget.replace(/,/g, '');
+    if (!/^\d{1,12}(\.\d{1,2})?$/.test(plain)) errors.push('Enter the Total Budget Amount as a plain amount, for example 20,000.00.');
+    else budget = Number(plain).toFixed(2);
+  }
+  return { errors, jo, name, ag, budget };
 }
 
 router.post('/projects', wrap(async (req, res) => {
-  const { errors, jo, name, ag } = readProject(req.body, true);
-  if (errors.length) { errors.forEach((e) => req.flash('error', e)); return res.redirect('/admin/projects'); }
+  const { errors, jo, name, ag, budget } = readProject(req.body, true);
+  if (errors.length) { errors.forEach((e) => req.flash('error', e)); return res.redirect('/admin/projects/new'); }
   try {
-    await pool.query('INSERT INTO projects (jo_no, project_name, ag_no) VALUES (?, ?, ?)', [jo, name, ag]);
+    await pool.query('INSERT INTO projects (jo_no, project_name, ag_no, total_budget) VALUES (?, ?, ?, ?)', [jo, name, ag, budget]);
   } catch (e) {
-    if (e.code === 'ER_DUP_ENTRY') { req.flash('error', `${jo} is already in the list.`); return res.redirect('/admin/projects'); }
+    if (e.code === 'ER_DUP_ENTRY') { req.flash('error', `${jo} is already in the list.`); return res.redirect('/admin/projects/new'); }
     throw e;
   }
   req.flash('success', `${jo} added to AG ${ag}.`);
@@ -63,7 +84,7 @@ router.post('/projects', wrap(async (req, res) => {
 
 router.post('/projects/:id', wrap(async (req, res) => {
   const id = userId(req);
-  const { errors, jo, name, ag } = readProject(req.body, true);
+  const { errors, jo, name, ag, budget } = readProject(req.body, true);
   if (!id) errors.push('Unknown project.');
   if (errors.length) { errors.forEach((e) => req.flash('error', e)); return res.redirect('/admin/projects'); }
 
@@ -77,7 +98,7 @@ router.post('/projects/:id', wrap(async (req, res) => {
       return res.redirect('/admin/projects');
     }
 
-    await c.query('UPDATE projects SET jo_no = ?, project_name = ?, ag_no = ? WHERE id = ?', [jo, name, ag, id]);
+    await c.query('UPDATE projects SET jo_no = ?, project_name = ?, ag_no = ?, total_budget = ? WHERE id = ?', [jo, name, ag, budget, id]);
 
     if (old.jo_no !== jo) {
       await c.query('INSERT INTO jo_history (old_jo, new_jo, actor_id) VALUES (?, ?, ?)', [old.jo_no, jo, req.session.userId]);
@@ -85,13 +106,8 @@ router.post('/projects/:id', wrap(async (req, res) => {
       await c.query(
         'UPDATE request_items i JOIN requests r ON r.id = i.request_id SET i.account_no = ? WHERE r.jo_no = ?',
         [jo, old.jo_no]);
-      // Move the requests and rebuild their reference numbers.
-      await c.query(
-        `UPDATE requests SET jo_no = ?,
-           ref_no = IF(ref_seq IS NULL, ref_no, CONCAT('JV ', ?, '-', IF(ref_seq < 10, CONCAT('0', ref_seq), ref_seq))),
-           updated_at = updated_at
-         WHERE jo_no = ?`,
-        [jo, jo, old.jo_no]);
+      // Move the requests to the new JO No. Their JV Nos. stay as they are: a JV No. identifies the request and never changes.
+      await c.query('UPDATE requests SET jo_no = ?, updated_at = updated_at WHERE jo_no = ?', [jo, old.jo_no]);
     }
 
     await c.commit();
