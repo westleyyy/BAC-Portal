@@ -2,8 +2,8 @@
 <%- include('partials/topbar') %>
 <main class="page narrow">
   <h1><%= mode === 'edit' ? 'Edit and resubmit ' + refLabel : 'New request' %></h1>
-  <p class="muted"><% if (needsAe) { %>An Account Executive of your AG group reviews it first, then your first-level approver (Account Manager or General Manager), then Finance, then Admin releases the budget.<% } else { %>Your first-level approver (from your own AG group) reviews it, then Finance, then Admin releases the budget.<% } %>
-    A request of <%= money(limitCents / 100) %> or more also needs a General Manager's approval.</p>
+  <p class="muted"><% if (needsApprover) { %>Your first-level approver (an Account Manager or General Manager of your AG group) approves it. After an Account Manager, a General Manager approves too. Then Finance, then the Admin releases the budget.<% } else if (currentUser.role === 'AM') { %>A General Manager of your AG group approves it, then Finance, then the Admin releases the budget.<% } else { %>As a General Manager, your request goes straight to Finance, then the Admin releases the budget.<% } %>
+    After release, you submit the amount spent within <%= AGING_DAYS %> days, counted from the release or the activity date, whichever is later.</p>
   <%- include('partials/messages') %>
   <% if (mode === 'edit' && remarks) { %><div class="alert warn" role="status"><strong>Returned with remarks:</strong> <%= remarks %></div><% } %>
 
@@ -36,29 +36,21 @@
       <label for="project_name">Project name</label>
       <input id="project_name" class="readonly" readonly tabindex="-1" placeholder="Filled in when you choose a JO No." value="">
 
-      <% if (needsAe) { %>
-      <label for="ae_reviewer_id">Reviewing Account Executive</label>
-      <select name="ae_reviewer_id" id="ae_reviewer_id" required>
-        <option value="">Select Account Executive</option>
-        <% aeReviewers.forEach(function (a) { %><option value="<%= a.id %>" <%= Number(form.aeReviewerId) === a.id ? 'selected' : '' %>><%= a.full_name %></option><% }) %>
-      </select>
-      <% if (!aeReviewers.length) { %><small class="muted">No Account Executive of <%= currentUser.ag ? 'AG ' + currentUser.ag : 'your group' %> is available yet. Ask the Web Admin.</small><% } %>
-      <% } %>
-
+      <% if (needsApprover) { %>
       <label for="approver_id">First-level approver</label>
       <select name="approver_id" id="approver_id" required>
-        <option value="">Select first-level approver</option>
-        <% approvers.forEach(function (a) { %><option value="<%= a.id %>" <%= Number(form.approverId) === a.id ? 'selected' : '' %>><%= a.full_name %> (<%= ROLES[a.role] %>)<%= a.id === currentUser.id ? ' - you' : '' %></option><% }) %>
+        <option value="">Select Account Manager or General Manager</option>
+        <% approvers.forEach(function (a) { %><option value="<%= a.id %>" <%= Number(form.approverId) === a.id ? 'selected' : '' %>><%= a.full_name %> (<%= ROLES[a.role] %>)</option><% }) %>
       </select>
-      <% if (currentUser.role === 'GM') { %><small class="muted">As a General Manager you can choose yourself and approve your own request. Finance and Admin still review it.</small><% } %>
       <% if (!approvers.length) { %><small class="muted">No Account Manager or General Manager of <%= currentUser.ag ? 'AG ' + currentUser.ag : 'your group' %> is available yet. Ask the Web Admin to assign your AG No. or an approver of your group.</small><% } %>
+      <% } else { %>
+      <label>First-level approver</label>
+      <p class="readonly-note"><%= currentUser.role === 'AM' ? 'A General Manager of ' + (currentUser.ag ? 'AG ' + currentUser.ag : 'your AG group') : 'None: it goes straight to Finance' %></p>
+      <% } %>
 
-      <label for="liquidator_id">Liquidator</label>
-      <select name="liquidator_id" id="liquidator_id">
-        <% liquidators.forEach(function (l) { %><option value="<%= l.id %>" <%= Number(form.liquidatorId || currentUser.id) === l.id ? 'selected' : '' %>><%= l.full_name %> (<%= ROLES[l.role] %>)<%= l.id === currentUser.id ? ' - you' : '' %></option><% }) %>
-        <% if (!liquidators.some(function (l) { return l.id === currentUser.id; })) { %><option value="<%= currentUser.id %>" selected><%= currentUser.name %> - you</option><% } %>
-      </select>
-      <small class="muted">The person who submits the amount spent and the receipts after the budget is released. Finance then confirms the liquidation.</small>
+      <label for="activity_date">Activity date</label>
+      <input type="date" name="activity_date" id="activity_date" required value="<%= form.activityDate || '' %>">
+      <small class="muted">The date of the activity. The <%= AGING_DAYS %> days to submit the amount spent start from the release, or from this date if it is later.</small>
 
       <label for="purpose">Purpose / justification</label>
       <textarea name="purpose" id="purpose" rows="4" maxlength="1000" required><%= form.purpose %></textarea>

@@ -79,6 +79,9 @@ Run **one** of these once on the existing database (both are safe to run again, 
 
 It adds the Logistics, Purchasing, Project Supervisor and Base Leader roles, the AE review and liquidation statuses, the reviewing AE and liquidator columns, the `liquidation_receipts` and `jo_history` tables, and renames JB/BR reference numbers to JV. Existing requests get their requester as liquidator. See `CHANGES-approvals-liquidation.md` for what changed.
 
+### December 2026 update: requester liquidation, Budget Balance, activity date and aging
+Run `npm run migrate` once (or `migrations/2026-12-requester-liquidation.sql`). The requester now submits the amount spent, the AM approves it, Finance confirms it. Each JO has a Total Budget Amount and Budget Balance. Requests have an Activity date, and released requests with no amount are Closed after 30 days by an hourly check inside the app (keep it running under pm2). See `CHANGES-requester-liquidation.md` for the PowerShell steps and details.
+
 ## Forgot password
 Log in page > "Forgot password?" > enter Gmail or username > a 6-digit code is e-mailed (valid 5 minutes, 5 tries, one use) > choose a new password. The page answers the same way whether or not the account exists, frozen or unverified accounts get no code, and the owner gets a "password changed" notice by e-mail.
 

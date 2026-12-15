@@ -1,6 +1,11 @@
 <%# Left-side menu. Every signed-in page includes this right before <main class="page">. %>
 <aside class="sidebar">
   <a href="/dashboard" class="side-logo"><img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="topbar-logo"></a>
+  <% var phNow = new Date(); %>
+  <div class="side-clock" data-clock aria-label="Philippine date and time">
+    <strong data-clock-time><%= phNow.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }) %></strong>
+    <span data-clock-date><%= phNow.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }) %></span> <span>PHT</span>
+  </div>
   <nav class="side-nav" aria-label="Main">
     <a href="/dashboard">Dashboard</a>
     <% if (['AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN'].includes(currentUser.role)) { %><a href="/requests">Requests</a><a href="/liquidation">Liquidation</a><a href="/reports">Reports</a><% } %>
@@ -24,4 +29,5 @@
   </div>
 </aside>
 <script src="/js/nav-active.js"></script>
+<script src="/js/clock.js" defer></script>
 <script src="/js/bell.js" defer></script>

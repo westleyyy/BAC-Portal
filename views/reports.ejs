@@ -21,11 +21,11 @@
   <% if (limited) { %><div class="alert warn" role="status">Only the latest 500 requests are counted. Narrow the dates for exact totals.</div><% } %>
 
   <section class="card">
-    <h2>Not liquidated after <%= DAYS %> days (<%= overdue.length %>)</h2>
-    <% if (!overdue.length) { %><p class="empty">Nothing is overdue.</p><% } else { %>
+    <h2>Aging: no amount submitted after <%= WARN_DAY %> days (<%= aging.length %>)</h2>
+    <% if (!aging.length) { %><p class="empty">Nothing is close to closing.</p><% } else { %>
     <div class="tw"><table>
-      <thead><tr><th>Ref No.</th><th>Requester</th><th>Liquidator</th><th class="num">Amount</th><th>Released</th></tr></thead>
-      <tbody><% overdue.forEach(function (r) { %><tr data-href="/requests/<%= r.id %>"><td><a href="/requests/<%= r.id %>"><%= refNo(r) %></a></td><td><%= r.requester_name %></td><td><%= r.liquidator_name %></td><td class="num"><%= money(r.total) %></td><td><%= fmtDate(r.released_at) %></td></tr><% }) %></tbody>
+      <thead><tr><th>Ref No.</th><th>Requester</th><th class="num">Amount</th><th>Activity date</th><th>Released</th><th>Closes</th></tr></thead>
+      <tbody><% aging.forEach(function (x) { var r = x.r; %><tr data-href="/requests/<%= r.id %>"><td><a href="/requests/<%= r.id %>"><%= refNo(r) %></a></td><td><%= r.requester_name %></td><td class="num"><%= money(r.total) %></td><td><%= r.activity_ymd || '-' %></td><td><%= r.released_at ? fmtDate(r.released_at) : '-' %></td><td><span class="aging soon"><%= x.a.daysLeft %> day<%= x.a.daysLeft === 1 ? '' : 's' %> left</span><small class="muted"><%= fmtDate(x.a.closesAt) %></small></td></tr><% }) %></tbody>
     </table></div>
     <% } %>
   </section>

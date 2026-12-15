@@ -2,7 +2,6 @@ const express = require('express');
 const pool = require('../config/db');
 const { ROLES } = require('../lib/roles');
 const R = require('../lib/requests');
-const Reminders = require('../lib/reminders');
 const up = require('../lib/uploads');
 const { sendNotice } = require('../lib/mailer');
 const { wrap, requireLogin, requireRole, verifyCsrfBody } = require('../middleware/security');
@@ -11,19 +10,19 @@ const router = express.Router();
 const asRequester = requireRole(...R.REQUESTER_ROLES);
 class Stale extends Error {}            // the request changed while the person was working on it
 
-const LIST_SQL = `SELECT r.id, r.ref_no, r.request_type, r.jo_no, r.project_name, r.requester_id, r.approver_id, r.ae_reviewer_id, r.liquidator_id, r.purpose, r.total, r.status, r.return_remarks,
-  r.liq_submitted_amount, r.liq_submitted_at, r.liquidated_amount, r.balance, r.created_at,
+const LIST_SQL = `SELECT r.id, r.ref_no, r.request_type, r.jo_no, r.project_name, r.requester_id, r.approver_id, r.ae_reviewer_id, r.purpose, r.total, r.status, r.return_remarks,
+  r.activity_date, DATE_FORMAT(r.activity_date, '%Y-%m-%d') AS activity_ymd, r.aging_from, r.aging_warned,
+  r.liq_submitted_amount, r.liq_submitted_at, r.liq_approved_amount, r.liq_approved_at, r.liquidated_amount, r.balance, r.created_at,
   u.full_name AS requester_name, u.role AS requester_role, u.email AS requester_email, u.ag_no AS requester_ag,
   a.full_name AS approver_name, a.role AS approver_role, a.email AS approver_email,
   ae.full_name AS ae_reviewer_name, ae.email AS ae_reviewer_email,
-  COALESCE(lq.full_name, u.full_name) AS liquidator_name, COALESCE(lq.email, u.email) AS liquidator_email,
   (SELECT MAX(h.created_at) FROM request_history h WHERE h.request_id = r.id AND h.action = 'RELEASED') AS released_at,
   (SELECT MAX(h.created_at) FROM request_history h WHERE h.request_id = r.id AND h.action = 'LIQUIDATED') AS liquidated_at
-  FROM requests r JOIN users u ON u.id = r.requester_id JOIN users a ON a.id = r.approver_id
-  LEFT JOIN users ae ON ae.id = r.ae_reviewer_id LEFT JOIN users lq ON lq.id = r.liquidator_id`;
-// Requests a person who cannot see everything is part of: as requester, approver, AE reviewer or liquidator.
-const MINE_SQL = '(r.requester_id = ? OR r.approver_id = ? OR r.ae_reviewer_id = ? OR r.liquidator_id = ?)';
-const mineParams = (u) => [u.id, u.id, u.id, u.id];
+  FROM requests r JOIN users u ON u.id = r.requester_id LEFT JOIN users a ON a.id = r.approver_id
+  LEFT JOIN users ae ON ae.id = r.ae_reviewer_id`;
+// Requests a person who cannot see everything is part of: as requester, first-level approver, or (older requests) reviewing AE.
+const MINE_SQL = '(r.requester_id = ? OR r.approver_id = ? OR r.ae_reviewer_id = ?)';
+const mineParams = (u) => [u.id, u.id, u.id];
 
 const idOf = (req) => { const n = Number(req.params.id); return Number.isInteger(n) && n > 0 ? n : null; };
 const notFound = (res) => res.status(404).render('error', { title: 'Not found', message: 'That request does not exist or you do not have access to it.' });
@@ -50,10 +49,15 @@ async function txRetry(fn) {
     }
   }
 }
-// Next reference under a JO No.: JB 3000-01, JB 3000-02, ...
+// Next JV No. under a JO No.: JV 3000-01, JV 3000-02, ... JV Nos. never change once given (not even when the JO No. is
+// renamed), so skip any number that an earlier request already has.
 async function nextRef(c, jo) {
   const [[row]] = await c.query('SELECT COALESCE(MAX(ref_seq), 0) + 1 AS n FROM requests WHERE jo_no = ? FOR UPDATE', [jo]);
-  return { seq: row.n, ref: R.makeRef(jo, row.n) };
+  for (let seq = row.n; ; seq++) {
+    const ref = R.makeRef(jo, seq);
+    const [[taken]] = await c.query('SELECT COUNT(*) AS n FROM requests WHERE ref_no = ?', [ref]);
+    if (!taken.n) return { seq, ref };
+  }
 }
 
 // ---------- Notices: an in-portal notification (the bell) and an e-mail. Never block or fail the request. ----------
@@ -73,16 +77,12 @@ function notify(people, requestId, subject, lines, mode = 'both') {
     sendNotice(p.email, subject, lines.join('\n') + link).catch((e) => console.error('Notice failed:', e.code || '', String(e.message).split('\n')[0])));
 }
 
-// Account Managers and General Managers can approve. A General Manager may also approve their own request; an Account Manager may not.
-// Only people of the requester's own AG group can approve: an AE of AG 3 can only send to an AM or GM of AG 3.
-const approversFor = async (user) => (!user.ag ? [] : (await pool.query(
-  "SELECT id, full_name, role FROM users WHERE role IN ('AM','GM') AND ag_no = ? AND email_verified = 1 AND approved = 1 AND frozen = 0 AND (id <> ? OR ? = 'GM') ORDER BY full_name", [user.ag, user.id, user.role]))[0]);
-// Account Executives of the requester's AG group (they review Project Supervisor and Base Leader requests).
-const aeReviewersFor = async (user) => (!user.ag ? [] : (await pool.query(
-  "SELECT id, full_name, role FROM users WHERE role = 'AE' AND ag_no = ? AND id <> ? AND email_verified = 1 AND approved = 1 AND frozen = 0 ORDER BY full_name", [user.ag, user.id]))[0]);
-// People who can be assigned as liquidator: requester-type accounts of the requester's AG group (the requester included).
-const liquidatorsFor = async (user) => (!user.ag ? [] : (await pool.query(
-  'SELECT id, full_name, role FROM users WHERE role IN (?) AND ag_no = ? AND email_verified = 1 AND approved = 1 AND frozen = 0 ORDER BY full_name', [R.LIQUIDATOR_ROLES, user.ag]))[0]);
+// First-level approver of an AE-type requester (AE, Logistics, Purchasing, Project Supervisor, Base Leader): an Account Manager
+// or General Manager of their own AG group. An AM's approval then goes to a GM; a GM's goes straight to Finance.
+// Account Managers and General Managers pick no first-level approver (see R.firstStatus).
+const needsApprover = (user) => R.AE_LIKE_ROLES.includes(user.role);
+const approversFor = async (user) => (!user.ag || !needsApprover(user) ? [] : (await pool.query(
+  "SELECT id, full_name, email, role FROM users WHERE role IN ('AM','GM') AND ag_no = ? AND id <> ? AND email_verified = 1 AND approved = 1 AND frozen = 0 ORDER BY role, full_name", [user.ag, user.id]))[0]);
 // Released but not liquidated (₱50,000 limit): the sum of this person's own requests waiting for liquidation.
 async function outstandingOf(userId) {
   const [[row]] = await pool.query('SELECT COALESCE(SUM(total), 0) AS t FROM requests WHERE requester_id = ? AND status IN (?)', [userId, R.UNLIQUIDATED]);
@@ -113,16 +113,15 @@ async function findProject(user, id) {
 async function renderForm(res, req, status, { mode, action, form, remarks, requestId, refLabel, attachments }) {
   res.status(status).render('request-form', {
     mode, action, form, remarks, requestId, refLabel, attachments: attachments || [],
-    approvers: await approversFor(req.user), projects: await projectsFor(req.user),
-    aeReviewers: await aeReviewersFor(req.user), liquidators: await liquidatorsFor(req.user), needsAe: R.AE_REVIEW_ROLES.includes(req.user.role), limitCents: R.LIMIT_CENTS,
+    approvers: await approversFor(req.user), projects: await projectsFor(req.user), needsApprover: needsApprover(req.user),
     types: R.TYPES, categories: R.CATEGORIES, maxItems: R.MAX_ITEMS, blankRow: R.blankRow, maxAttachments: R.MAX_ATTACHMENTS,
   });
 }
-const echo = (p) => ({ type: p.type || R.TYPES[0], projectId: p.projectId, approverId: p.approverId, aeReviewerId: p.aeReviewerId, liquidatorId: p.liquidatorId, purpose: p.purpose, rows: p.rows.length ? p.rows : [R.blankRow()] });
+const echo = (p, body) => ({ type: p.type || R.TYPES[0], projectId: p.projectId, approverId: p.approverId, activityDate: p.activityDate || String(body.activity_date || '').slice(0, 10), purpose: p.purpose, rows: p.rows.length ? p.rows : [R.blankRow()] });
 
 // Shared by create and resubmit: validate everything, return what to save or the errors to show.
 async function prepare(req, existingAtts) {
-  const p = R.parseRequestForm(req.body);
+  const p = R.parseRequestForm(req.body, { needsApprover: needsApprover(req.user) });
   const files = up.collectAttachments(req);
   const errors = p.errors.slice();
   if (!req.user.ag) errors.push('Your account has no AG No. yet. Ask the Web Admin to assign it.');
@@ -142,28 +141,18 @@ async function prepare(req, existingAtts) {
 
   let approver = null;
   if (p.approverId) {
-    [[approver]] = await pool.query(
-      "SELECT id, full_name, email FROM users WHERE id = ? AND ag_no = ? AND (id <> ? OR ? = 'GM') AND role IN ('AM','GM') AND email_verified = 1 AND approved = 1 AND frozen = 0", [p.approverId, req.user.ag || 0, req.user.id, req.user.role]);
-    if (!approver) errors.push('Select a valid first-level approver from your own AG group.');
+    approver = (await approversFor(req.user)).find((x) => x.id === p.approverId) || null;
+    if (!approver) errors.push('Select a valid Account Manager or General Manager from your own AG group.');
   }
-  // Project Supervisor / Base Leader: an Account Executive of the same AG group reviews it first.
-  let aeReviewer = null;
-  if (R.AE_REVIEW_ROLES.includes(req.user.role)) {
-    if (!p.aeReviewerId) errors.push('Select the Account Executive who reviews your request first.');
-    else {
-      [[aeReviewer]] = await pool.query(
-        "SELECT id, full_name, email FROM users WHERE id = ? AND role = 'AE' AND ag_no = ? AND id <> ? AND email_verified = 1 AND approved = 1 AND frozen = 0", [p.aeReviewerId, req.user.ag || 0, req.user.id]);
-      if (!aeReviewer) errors.push('Select a valid Account Executive from your own AG group.');
-    }
-  }
-  // Assigned liquidator: optional, defaults to the requester. Must be an active requester-type account of the same AG group.
-  let liquidator = { id: req.user.id, full_name: req.user.name };
-  if (p.liquidatorId && p.liquidatorId !== req.user.id) {
-    [[liquidator]] = await pool.query(
-      'SELECT id, full_name, email FROM users WHERE id = ? AND role IN (?) AND ag_no = ? AND email_verified = 1 AND approved = 1 AND frozen = 0', [p.liquidatorId, R.LIQUIDATOR_ROLES, req.user.ag || 0]);
-    if (!liquidator) errors.push('Select a valid liquidator from your own AG group.');
-  }
-  return { p, errors, project, approver, aeReviewer, liquidator, removedAtts, newAtts: files.attachments, uploaded: files.attachments.map((a) => a.file) };
+  return { p, errors, project, approver, removedAtts, newAtts: files.attachments, uploaded: files.attachments.map((a) => a.file) };
+}
+
+// Who is told about a new or resubmitted request: the Account Manager picked, the General Managers of the AG (Account Manager
+// requester) or Finance (General Manager requester).
+async function firstReviewers(user, approver) {
+  if (approver) return { people: approver, label: approver.full_name };
+  if (user.role === 'AM') return { people: await usersOf('GM', user.ag), label: 'the General Managers of AG ' + user.ag };
+  return { people: await usersOf('FIN'), label: 'Finance' };
 }
 
 const itemValues = (id, items) => items.map((it, i) => [id, i + 1, it.category, it.particular, it.quantity, R.toDecimal(it.unitCents), R.toDecimal(it.lineCents), it.accNo || '', it.accName, it.designation, null]);
@@ -199,8 +188,6 @@ router.get('/dashboard', requireLogin, wrap(async (req, res) => {
       cards: R.AE_CARDS.map((c) => ({ ...c, count: R.cardRows(c.key, own).rows.length })),
       returnedCount: own.filter((r) => r.status === 'RETURNED').length,
       track: own.filter((r) => R.OPEN.includes(r.status) || r.status === 'RETURNED'),
-      // Account Executives approve or return the Project Supervisor / Base Leader requests sent to them.
-      approvals: u.role === 'AE' ? rows.filter((r) => r.status === 'PENDING_AE' && r.ae_reviewer_id === u.id) : null,
       toLiquidate: rows.filter((r) => r.actions.includes('submitliq')),
       outstanding, limitCents: R.LIMIT_CENTS, blocked: R.overLimit(outstanding),
     });
@@ -244,7 +231,7 @@ router.get('/requests/new', requireLogin, asRequester, wrap(async (req, res) => 
   }
   await renderForm(res, req, 200, {
     mode: 'new', action: '/requests',
-    form: { type: R.TYPES[0], projectId: null, approverId: null, aeReviewerId: null, liquidatorId: req.user.id, purpose: '', rows: [R.blankRow()] },
+    form: { type: R.TYPES[0], projectId: null, approverId: null, activityDate: '', purpose: '', rows: [R.blankRow()] },
   });
 }));
 
@@ -255,30 +242,29 @@ router.post('/requests', requireLogin, asRequester, up.receive('/requests/new'),
     const c = await outstandingOf(req.user.id);
     if (R.overLimit(c)) { up.removeFiles(req.files); req.flash('error', limitMessage(c)); return res.redirect('/liquidation'); }
   }
-  const { p, errors, project, approver, aeReviewer, liquidator, uploaded, newAtts } = await prepare(req, []);
+  const { p, errors, project, approver, uploaded, newAtts } = await prepare(req, []);
   if (errors.length) {
     filesLost(req, errors);
     up.removeFiles(req.files);
     errors.forEach((e) => res.flashNow('error', e));
-    return renderForm(res, req, 400, { mode: 'new', action: '/requests', form: echo(p) });
+    return renderForm(res, req, 400, { mode: 'new', action: '/requests', form: echo(p, req.body) });
   }
   let saved;
   try {
     saved = await txRetry(async (c) => {
       const { seq, ref } = await nextRef(c, project.jo_no);
-      const [r] = await c.query('INSERT INTO requests (request_type, jo_no, project_name, ref_seq, ref_no, requester_id, approver_id, ae_reviewer_id, liquidator_id, purpose, total, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [p.type, project.jo_no, project.project_name, seq, ref, req.user.id, approver.id, aeReviewer ? aeReviewer.id : null, liquidator.id, p.purpose, R.toDecimal(p.totalCents), R.firstStatus(req.user.role)]);
+      const [r] = await c.query('INSERT INTO requests (request_type, jo_no, project_name, ref_seq, ref_no, requester_id, approver_id, liquidator_id, activity_date, purpose, total, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [p.type, project.jo_no, project.project_name, seq, ref, req.user.id, approver ? approver.id : null, req.user.id, p.activityDate, p.purpose, R.toDecimal(p.totalCents), R.firstStatus(req.user.role)]);
       await c.query(INSERT_ITEMS, [itemValues(r.insertId, p.items)]);
       if (newAtts.length) await c.query(INSERT_ATTACHMENTS, [newAtts.map((a) => [r.insertId, a.file, a.original, a.size])]);
       await addHistory(c, r.insertId, req.user.id, 'SUBMITTED');
       return { id: r.insertId, ref };
     });
   } catch (e) { up.removeStored(uploaded); throw e; }
-  if (aeReviewer) notify(aeReviewer, saved.id, `Request ${saved.ref} needs your review`,
-    [`${req.user.name} (${ROLES[req.user.role]}) submitted ${saved.ref} (${p.type}, ${project.project_name}, ${R.money(p.totalCents / 100)}) and chose you as the Account Executive who reviews it first.`, 'Approve or return it from Pending approvals on your dashboard.'], 'mail');
-  else if (approver.id !== req.user.id) notify(approver, saved.id, `Request ${saved.ref} needs your approval`,
-    [`${req.user.name} submitted ${saved.ref} (${p.type}, ${project.project_name}, ${R.money(p.totalCents / 100)}) and chose you as first-level approver.`], 'mail');
-  req.flash('success', `Request ${saved.ref} submitted to ${(aeReviewer || approver).full_name}.`);
+  const first = await firstReviewers(req.user, approver);
+  notify(first.people, saved.id, `Request ${saved.ref} needs your ${approver || req.user.role === 'AM' ? 'approval' : 'Finance review'}`,
+    [`${req.user.name} (${ROLES[req.user.role]}) submitted ${saved.ref} (${p.type}, ${project.project_name}, ${R.money(p.totalCents / 100)}, activity date ${p.activityDate}).`], 'mail');
+  req.flash('success', `Request ${saved.ref} submitted to ${first.label}.`);
   res.redirect('/dashboard');
 }));
 
@@ -289,7 +275,7 @@ router.get('/requests/:id', requireLogin, wrap(async (req, res) => {
   if (!r || !R.canView(req.user, r)) return notFound(res);
   const [items] = await pool.query('SELECT * FROM request_items WHERE request_id = ? ORDER BY line_no', [id]);
   const [history] = await pool.query(
-    'SELECT h.action, h.remarks, h.created_at, u.full_name, u.role FROM request_history h JOIN users u ON u.id = h.actor_id WHERE h.request_id = ? ORDER BY h.id', [id]);
+    'SELECT h.action, h.remarks, h.created_at, u.full_name, u.role FROM request_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.request_id = ? ORDER BY h.id', [id]);
   r.actions = R.actionsFor(req.user, r);
   const releasedBy = history.find((h) => h.action === 'RELEASED') || null;
   const liquidatedBy = [...history].reverse().find((h) => h.action === 'LIQUIDATED') || null;
@@ -316,7 +302,7 @@ router.get('/requests/:id/edit', requireLogin, asRequester, wrap(async (req, res
     mode: 'edit', action: `/requests/${id}/resubmit`, requestId: id, refLabel: R.refNo(r), remarks: r.return_remarks,
     attachments: await attachmentsOf(id),
     form: {
-      type: r.request_type, projectId: proj ? proj.id : null, approverId: r.approver_id, aeReviewerId: r.ae_reviewer_id, liquidatorId: R.liquidatorOf(r), purpose: r.purpose,
+      type: r.request_type, projectId: proj ? proj.id : null, approverId: r.approver_id, activityDate: r.activity_ymd || '', purpose: r.purpose,
       rows: items.map((i) => ({ category: i.category, particular: i.particular, qty: String(i.quantity), unit_cost: String(i.unit_cost), acc_name: i.account_name, designation: i.designation })),
     },
   });
@@ -331,12 +317,12 @@ router.post('/requests/:id/resubmit', requireLogin, asRequester,
 
     const [old] = await pool.query('SELECT photo_file FROM request_items WHERE request_id = ? AND photo_file IS NOT NULL', [id]);
     const existingAtts = await attachmentsOf(id);
-    const { p, errors, project, approver, aeReviewer, liquidator, uploaded, newAtts, removedAtts } = await prepare(req, existingAtts);
+    const { p, errors, project, approver, uploaded, newAtts, removedAtts } = await prepare(req, existingAtts);
     if (errors.length) {
       filesLost(req, errors);
       up.removeFiles(req.files);
       errors.forEach((e) => res.flashNow('error', e));
-      return renderForm(res, req, 400, { mode: 'edit', action: `/requests/${id}/resubmit`, requestId: id, refLabel: R.refNo(r), remarks: r.return_remarks, form: echo(p), attachments: existingAtts });
+      return renderForm(res, req, 400, { mode: 'edit', action: `/requests/${id}/resubmit`, requestId: id, refLabel: R.refNo(r), remarks: r.return_remarks, form: echo(p, req.body), attachments: existingAtts });
     }
     let ref = R.refNo(r);
     try {
@@ -348,8 +334,8 @@ router.post('/requests/:id/resubmit', requireLogin, asRequester,
           ref = n.ref; seqCols = ', ref_seq = ?, ref_no = ?'; seqVals = [n.seq, n.ref];
         }
         const [u] = await c.query(
-          `UPDATE requests SET request_type = ?, jo_no = ?, project_name = ?${seqCols}, approver_id = ?, ae_reviewer_id = ?, liquidator_id = ?, purpose = ?, total = ?, status = ?, return_remarks = NULL WHERE id = ? AND requester_id = ? AND status = 'RETURNED'`,
-          [p.type, project.jo_no, project.project_name, ...seqVals, approver.id, aeReviewer ? aeReviewer.id : null, liquidator.id, p.purpose, R.toDecimal(p.totalCents), R.firstStatus(req.user.role), id, req.user.id]);
+          `UPDATE requests SET request_type = ?, jo_no = ?, project_name = ?${seqCols}, approver_id = ?, ae_reviewer_id = NULL, liquidator_id = requester_id, activity_date = ?, purpose = ?, total = ?, status = ?, return_remarks = NULL WHERE id = ? AND requester_id = ? AND status = 'RETURNED'`,
+          [p.type, project.jo_no, project.project_name, ...seqVals, approver ? approver.id : null, p.activityDate, p.purpose, R.toDecimal(p.totalCents), R.firstStatus(req.user.role), id, req.user.id]);
         if (u.affectedRows !== 1) throw new Stale();
         await c.query('DELETE FROM request_items WHERE request_id = ?', [id]);
         await c.query(INSERT_ITEMS, [itemValues(id, p.items)]);
@@ -364,43 +350,61 @@ router.post('/requests/:id/resubmit', requireLogin, asRequester,
     }
     // Old payment photos are no longer part of the form, so they are removed with the old items.
     up.removeStored(old.map((o) => o.photo_file).concat(removedAtts.map((a) => a.stored_name)));
-    if (aeReviewer) notify(aeReviewer, id, `Request ${ref} was resubmitted`, [`${req.user.name} corrected and resubmitted ${ref} (${R.money(p.totalCents / 100)}) for your review.`], 'mail');
-    else if (approver.id !== req.user.id) notify(approver, id, `Request ${ref} was resubmitted`, [`${req.user.name} corrected and resubmitted ${ref} (${R.money(p.totalCents / 100)}) for your approval.`], 'mail');
-    req.flash('success', `Request ${ref} resubmitted to ${(aeReviewer || approver).full_name}.`);
+    const first = await firstReviewers(req.user, approver);
+    notify(first.people, id, `Request ${ref} was resubmitted`, [`${req.user.name} corrected and resubmitted ${ref} (${R.money(p.totalCents / 100)}).`], 'mail');
+    req.flash('success', `Request ${ref} resubmitted to ${first.label}.`);
     res.redirect('/dashboard');
   }));
 
-// ---------- Approve / return / release / liquidate (buttons only on the details page) ----------
-const FIRST = (u, r) => R.APPROVER_ROLES.includes(u.role) && r.approver_id === u.id && (r.requester_id !== u.id || u.role === 'GM');   // only a General Manager may approve their own request
-const GENERAL_MANAGER = (u, r) => u.role === 'GM' && R.inGroup(u, r.requester_ag);      // second approval when the first approver was an Account Manager: a General Manager of the same AG group
+// ---------- Approve / return / release / liquidation steps (buttons only on the details page) ----------
+const FIRST = (u, r) => R.APPROVER_ROLES.includes(u.role) && r.approver_id === u.id && (r.requester_id !== u.id || u.role === 'GM');   // older requests: a GM could pick themselves
+const GENERAL_MANAGER = (u, r) => u.role === 'GM' && u.id !== r.requester_id && R.inGroup(u, r.requester_ag);      // a General Manager of the requester's AG group
 const FINANCE = (u) => u.role === 'FIN';
 const ADMIN = (u) => u.role === 'ADMIN';
 const REQUESTER = (u, r) => r.requester_id === u.id;
-const AE_REVIEWER = (u, r) => u.role === 'AE' && r.ae_reviewer_id === u.id;      // Project Supervisor / Base Leader requests
+const AMOUNT_REVIEWER = (u, r) => R.isAmountReviewer(u, r);      // the request's AM (or a GM of the AG for an AM requester)
 const STEPS = {
   approve: [
-    { from: 'PENDING_AE', to: 'PENDING_APPROVAL', log: 'AE_APPROVED', who: AE_REVIEWER },                 // AE -> the Account Manager or General Manager the requester picked
-    { from: 'PENDING_APPROVAL', to: (u, r) => R.afterFirstLevel(u.role, R.cents(r.total)), log: 'APPROVED', who: FIRST },      // AM -> GM next (every amount); GM -> Finance
+    { from: 'PENDING_APPROVAL', to: (u) => R.afterFirstLevel(u.role), log: 'APPROVED', who: FIRST },      // AM -> GM; (older requests) GM -> Finance
     { from: 'PENDING_GM', to: 'PENDING_FINANCE', log: 'GM_APPROVED', who: GENERAL_MANAGER },
     { from: 'PENDING_FINANCE', to: 'PENDING_RELEASE', log: 'FINANCE_APPROVED', who: FINANCE },
   ],
   return: [
-    { from: 'PENDING_AE', to: 'RETURNED', log: 'RETURNED', who: AE_REVIEWER },
     { from: 'PENDING_APPROVAL', to: 'RETURNED', log: 'RETURNED', who: FIRST },
     { from: 'PENDING_GM', to: 'RETURNED', log: 'RETURNED', who: GENERAL_MANAGER },
     { from: 'PENDING_FINANCE', to: 'RETURNED', log: 'RETURNED', who: FINANCE },
   ],
-  release: [{ from: 'PENDING_RELEASE', to: 'RELEASED', log: 'RELEASED', who: ADMIN }],
-  // Finance enters the liquidated amount. Balance = released budget - liquidated amount:
-  //   zero -> Liquidated (done); negative (overspent) -> Admin pays the extra; positive (unspent) -> the requester returns it.
-  // The assigned liquidator submits the amount spent and receipts first (POST /requests/:id/liquidation); Finance then confirms it.
-  liquidate: [{ from: 'PENDING_LIQ_REVIEW', to: (u, r, ctx) => R.settleStatus(ctx.balanceCents), log: 'LIQUIDATED', who: FINANCE }],
-  sendback: [{ from: 'PENDING_LIQ_REVIEW', to: 'RELEASED', log: 'LIQ_SENT_BACK', who: FINANCE }],                 // Finance -> liquidator corrects and submits again
-  topup: [{ from: 'PENDING_TOPUP', to: 'PENDING_RECEIPT', log: 'REIMBURSED', who: ADMIN }],                       // Reimbursement: Finance -> Admin pays the difference -> Requester
+  // Release starts the 30-day aging, counted from the later of today and the activity date.
+  release: [{ from: 'PENDING_RELEASE', to: 'RELEASED', log: 'RELEASED', who: ADMIN,
+    set: () => [", aging_from = IF(activity_date IS NOT NULL AND activity_date > CURDATE(), TIMESTAMP(activity_date), NOW()), aging_warned = 0", []] }],
+  // The requester submitted the amount spent (POST /requests/:id/liquidation). The AM checks it, may edit it, and approves.
+  // From here the approved amount counts in the JO's Budget Balance.
+  amountok: [{ from: 'PENDING_AMOUNT_REVIEW', to: 'PENDING_LIQ_REVIEW', log: 'AMOUNT_APPROVED', who: AMOUNT_REVIEWER,
+    set: (ctx) => [', liq_approved_amount = ?, liq_approved_at = NOW()', [R.toDecimal(ctx.amountCents)]] }],
+  amountback: [{ from: 'PENDING_AMOUNT_REVIEW', to: 'RELEASED', log: 'AMOUNT_RETURNED', who: AMOUNT_REVIEWER }],          // back to the requester to correct
+  // Finance confirms the approved amount (it cannot edit it) and the system compares it with the released budget:
+  //   equal -> Liquidated; over -> Admin releases the reimbursement; under -> the requester returns the unspent money.
+  // For a General Manager requester there is no AM step: the amount counts in the Budget Balance from here.
+  liquidate: [{ from: 'PENDING_LIQ_REVIEW', to: (u, r, ctx) => R.settleStatus(ctx.balanceCents), log: 'LIQUIDATED', who: FINANCE,
+    set: (ctx) => [', liquidated_amount = ?, balance = ?, liq_approved_amount = ?, liq_approved_at = COALESCE(liq_approved_at, NOW())',
+      [R.toDecimal(ctx.amountCents), R.toDecimal(ctx.balanceCents), R.toDecimal(ctx.amountCents)]] }],
+  // Finance returns the amount to the AM (or, for a General Manager requester, to the requester). It stops counting in the Budget Balance.
+  sendback: [{ from: 'PENDING_LIQ_REVIEW', to: (u, r) => (R.amountRoute(r) === 'finance' ? 'RELEASED' : 'PENDING_AMOUNT_REVIEW'), log: 'LIQ_SENT_BACK', who: FINANCE,
+    set: () => [', liq_approved_amount = NULL, liq_approved_at = NULL', []] }],
+  topup: [{ from: 'PENDING_TOPUP', to: 'PENDING_RECEIPT', log: 'REIMBURSED', who: ADMIN }],                       // over: Admin releases the reimbursement -> Requester
   receive: [{ from: 'PENDING_RECEIPT', to: 'LIQUIDATED', log: 'RECEIPT_CONFIRMED', who: REQUESTER }],              // the requester confirms: done
-  giveback: [{ from: 'PENDING_RETURN', to: 'PENDING_CONFIRM', log: 'BALANCE_RETURNED', who: REQUESTER }],          // Finance -> Requester -> Finance
-  confirm: [{ from: 'PENDING_CONFIRM', to: 'LIQUIDATED', log: 'BALANCE_CONFIRMED', who: FINANCE }],                // Finance confirms: done
+  giveback: [{ from: 'PENDING_RETURN', to: 'PENDING_CONFIRM', log: 'BALANCE_RETURNED', who: REQUESTER }],          // under: Requester -> Admin
+  confirm: [{ from: 'PENDING_CONFIRM', to: 'LIQUIDATED', log: 'BALANCE_CONFIRMED', who: ADMIN }],                  // the Admin confirms: done
 };
+const WITH_REMARKS = ['return', 'sendback', 'amountback'];
+
+// People who approve the amount spent of a request.
+async function amountReviewers(r) {
+  const route = R.amountRoute(r);
+  if (route === 'approver') return { id: r.approver_id, email: r.approver_email };
+  if (route === 'gm') return usersOf('GM', r.requester_ag);
+  return usersOf('FIN');
+}
 
 const step = (name) => wrap(async (req, res) => {
   const id = idOf(req);
@@ -411,29 +415,33 @@ const step = (name) => wrap(async (req, res) => {
   if (!t || !t.who(req.user, r)) { req.flash('error', 'That action is not available on this request right now.'); return res.redirect(back); }
   const done = req.body.from === 'dashboard' ? '/dashboard' : req.body.from === 'liquidation' ? '/liquidation' : back;     // where to go afterwards
 
-  // Liquidating: Finance enters the amount actually spent; the balance decides what happens next.
   const ctx = {};
-  let liqCents = null;
-  if (name === 'liquidate') {
-    liqCents = R.toCents(req.body.liquidated_amount);
-    if (liqCents === null) { req.flash('error', 'Enter the liquidated amount (what was actually spent), for example 1,250.50.'); return res.redirect(`${back}#return`); }
-    ctx.balanceCents = Math.round(Number(r.total) * 100) - liqCents;
+  if (name === 'amountok') {          // the AM may edit the amount before approving it
+    ctx.amountCents = R.toCents(req.body.approved_amount);
+    if (ctx.amountCents === null) { req.flash('error', 'Enter the amount spent, for example 1,250.50.'); return res.redirect(`${back}#return`); }
+  }
+  if (name === 'liquidate') {         // Finance confirms the amount the AM approved (the submitted amount for a GM requester)
+    ctx.amountCents = R.cents(r.liq_approved_amount != null ? r.liq_approved_amount : r.liq_submitted_amount);
+    ctx.balanceCents = R.cents(r.total) - ctx.amountCents;
   }
   const to = typeof t.to === 'function' ? t.to(req.user, r, ctx) : t.to;
   const remarks = String(req.body.remarks || '').replace(/\r\n/g, '\n').trim() || null;
-  if ((name === 'return' || name === 'sendback') && (!remarks || remarks.length < 3 || remarks.length > 500)) { req.flash('error', 'Write the reason for returning it (3 to 500 characters).'); return res.redirect(`${back}#return`); }
-  if (name === 'liquidate' && remarks && remarks.length > 500) { req.flash('error', 'Remarks are too long (500 characters max).'); return res.redirect(`${back}#return`); }
-  const balText = (cents) => (cents === 0 ? 'No balance.' : cents < 0 ? `Overspent by ${R.money(-cents / 100)}: the Admin releases the additional amount to the requester.` : `Unspent ${R.money(cents / 100)}: the requester returns it to Finance.`);
-  const summary = name === 'liquidate'
-    ? `Liquidated ${R.money(liqCents / 100)} of ${R.money(r.total)} released. ${balText(ctx.balanceCents)}${remarks ? ' Remarks: ' + remarks : ''}` : null;
+  const withRemarks = WITH_REMARKS.includes(name);
+  if (withRemarks && (!remarks || remarks.length < 3 || remarks.length > 500)) { req.flash('error', 'Write the reason for returning it (3 to 500 characters).'); return res.redirect(`${back}#return`); }
+  if (remarks && remarks.length > 500) { req.flash('error', 'Remarks are too long (500 characters max).'); return res.redirect(`${back}#return`); }
+  const balText = (c) => (c === 0 ? 'Equal to the released budget: liquidated.' : c < 0 ? `Over by ${R.money(-c / 100)}: the Admin releases the reimbursement to the requester.` : `Under by ${R.money(c / 100)}: the requester returns the unspent money to the Admin.`);
+  const submitted = R.cents(r.liq_submitted_amount);
+  const log = name === 'liquidate' ? `Confirmed ${R.money(ctx.amountCents / 100)} spent of ${R.money(r.total)} released. ${balText(ctx.balanceCents)}${remarks ? ' Remarks: ' + remarks : ''}`
+    : name === 'amountok' ? `Approved ${R.money(ctx.amountCents / 100)} spent${ctx.amountCents !== submitted ? ` (edited from ${R.money(submitted / 100)})` : ''}.${remarks ? ' Remarks: ' + remarks : ''}`
+    : name === 'topup' ? `Released a reimbursement of ${R.money(Math.abs(Number(r.balance)))}.`
+    : withRemarks ? remarks : (remarks || null);
   try {
     await tx(async (c) => {
-      const liq = name === 'liquidate';
-      const withRemarks = name === 'return' || name === 'sendback';
-      const [u] = await c.query(`UPDATE requests SET status = ?, return_remarks = ?${liq ? ', liquidated_amount = ?, balance = ?' : ''} WHERE id = ? AND status = ?`,
-        [to, withRemarks ? remarks : null, ...(liq ? [R.toDecimal(liqCents), R.toDecimal(ctx.balanceCents)] : []), id, t.from]);
+      const [extra, extraParams] = t.set ? t.set(ctx) : ['', []];
+      const [u] = await c.query(`UPDATE requests SET status = ?, return_remarks = ?${extra} WHERE id = ? AND status = ?`,
+        [to, withRemarks ? remarks : null, ...extraParams, id, t.from]);
       if (u.affectedRows !== 1) throw new Stale();       // someone else acted first; also stops a double click
-      await addHistory(c, id, req.user.id, t.log, withRemarks ? remarks : liq ? summary : name === 'topup' ? `Reimbursed ${R.money(Math.abs(Number(r.balance)))} (spent over the released amount).` : null);
+      await addHistory(c, id, req.user.id, t.log, log);
     });
   } catch (e) {
     if (e instanceof Stale) { req.flash('error', 'This request was already updated by someone else.'); return res.redirect(back); }
@@ -442,64 +450,65 @@ const step = (name) => wrap(async (req, res) => {
 
   const ref = R.refNo(r), amount = R.money(r.total);
   const requester = { id: r.requester_id, email: r.requester_email };
-  const liquidatorP = { id: R.liquidatorOf(r), email: r.liquidator_email };
-  if (to === 'PENDING_APPROVAL') notify({ id: r.approver_id, email: r.approver_email }, id, `Request ${ref} needs your approval`, [`${ref} (${amount}) from ${r.requester_name} was reviewed and approved by ${req.user.name} (Account Executive) and now needs your approval.`], 'mail');
-  else if (name === 'sendback') notify(liquidatorP, id, `Liquidation of ${ref} was sent back`, [`Finance sent back the liquidation of ${ref}.`, `Reason: ${remarks}`, 'Correct it and submit again from the portal.'], 'both');
-  else if (to === 'PENDING_GM') notify(await usersOf('GM', r.requester_ag), id, `Request ${ref} needs General Manager approval`, [`${ref} (${amount}) was approved by ${req.user.name} (Account Manager) and now needs a General Manager's approval.`], 'mail');
+  if (name === 'return') notify(requester, id, `Request ${ref} was returned`, [`${req.user.name} returned ${ref}.`, `Reason: ${remarks}`, 'Edit it and resubmit from the portal.'], 'mail');
+  else if (name === 'amountback') notify(requester, id, `The amount spent for ${ref} was returned to you`, [`${req.user.name} returned the amount spent you submitted for ${ref}.`, `Reason: ${remarks}`, 'Correct it and submit the amount again from the portal.'], 'mail');
+  else if (name === 'sendback') {
+    if (to === 'RELEASED') notify(requester, id, `Finance returned the amount spent for ${ref}`, [`Finance returned the amount spent for ${ref}.`, `Reason: ${remarks}`, 'Correct it and submit the amount again from the portal.'], 'mail');
+    else notify(await amountReviewers(r), id, `Finance returned the amount spent for ${ref}`, [`Finance returned the amount spent for ${ref} to you.`, `Reason: ${remarks}`, 'Check it again and approve it from the portal.'], 'mail');
+  } else if (to === 'PENDING_GM') notify(await usersOf('GM', r.requester_ag), id, `Request ${ref} needs General Manager approval`, [`${ref} (${amount}) was approved by ${req.user.name} (Account Manager) and now needs a General Manager's approval.`], 'mail');
   else if (to === 'PENDING_FINANCE') notify(await usersOf('FIN'), id, `Request ${ref} is ready for Finance review`, [`${ref} (${amount}) was approved by ${req.user.name}.`], 'mail');
   else if (to === 'PENDING_RELEASE') notify(await usersOf('ADMIN'), id, `Request ${ref} is ready for budget release`, [`${ref} (${amount}) was approved by Finance.`], 'mail');
   else if (to === 'RELEASED') {
-    notify(requester, id, `Budget released for ${ref}`, [`The budget for ${ref} (${amount}) has been released.`]);
-    if (liquidatorP.id !== r.requester_id) notify(liquidatorP, id, `Budget released for ${ref}: you are the liquidator`, [`The budget for ${ref} (${amount}) has been released and ${r.requester_name} assigned you to liquidate it.`, 'Submit the amount spent and the receipts from the Liquidation tab.']);
-    else notify(requester, id, `${ref}: submit the liquidation when done`, [`Submit the amount spent and the receipts for ${ref} from the Liquidation tab.`], 'mail');
+    notify(requester, id, `Budget released for ${ref}`, [`The budget for ${ref} (${amount}) has been released.`,
+      `After the activity, submit the amount spent and the receipts with Submit amount on the request. If no amount is submitted within ${R.AGING_DAYS} days, the request is Closed.`]);
+  } else if (to === 'PENDING_LIQ_REVIEW') {
+    notify(await usersOf('FIN'), id, `Amount spent for ${ref} is ready to confirm`, [`${req.user.name} approved ${R.money(ctx.amountCents / 100)} spent for ${ref} (${amount} released).`, 'Confirm it from the Liquidation tab.'], 'mail');
+    notify(requester, id, `${req.user.name} approved the amount spent for ${ref}: now with Finance`, [], 'app');
   } else if (to === 'PENDING_TOPUP') {
     const extra = R.money(-ctx.balanceCents / 100);
-    notify(await usersOf('ADMIN'), id, `Request ${ref} needs a reimbursement of ${extra}`, [`Finance liquidated ${ref}: ${extra} was spent over the ${amount} released.`, 'Pay the difference with the Reimbursement option on its details page or the Liquidation tab.'], 'mail');
-    notify(requester, id, `${ref} was liquidated: ${extra} over the released amount will be reimbursed`, [`Finance liquidated ${ref}. ${extra} was spent over the ${amount} released.`, 'The Admin will reimburse the difference, then you confirm receiving it.']);
+    notify(await usersOf('ADMIN'), id, `Request ${ref} needs a reimbursement of ${extra}`, [`Finance confirmed ${ref}: ${extra} was spent over the ${amount} released.`, 'Release the reimbursement from its details page or the Liquidation tab.'], 'mail');
+    notify(requester, id, `${ref}: ${extra} over the released amount will be reimbursed`, [`Finance confirmed the amount spent for ${ref}. ${extra} was spent over the ${amount} released.`, 'The Admin releases the reimbursement, then you confirm receiving it.']);
   } else if (to === 'PENDING_RECEIPT') {
-    notify(requester, id, `Reimbursement paid for ${ref}: confirm you received it`, [`The Admin reimbursed the difference for ${ref}.`, 'Open the request and confirm that you received it.'], 'mail');
+    notify(requester, id, `Reimbursement released for ${ref}: confirm you received it`, [`The Admin released the reimbursement for ${ref}.`, 'Open the request and confirm that you received it.'], 'mail');
   } else if (to === 'PENDING_RETURN') {
     const left = R.money(ctx.balanceCents / 100);
-    notify(requester, id, `Return ${left} unspent for ${ref}`, [`Finance liquidated ${ref}: ${left} of the ${amount} released was not spent.`, 'Return it to Finance, then confirm in the portal.'], 'mail');
+    notify(requester, id, `Return ${left} unspent for ${ref}`, [`Finance confirmed the amount spent for ${ref}: ${left} of the ${amount} released was not spent.`, 'Return it to the Admin, then confirm in the portal.'], 'mail');
   } else if (to === 'PENDING_CONFIRM') {
-    notify(await usersOf('FIN'), id, `Confirm the returned balance of ${ref}`, [`${req.user.name} says the unspent balance of ${ref} was returned.`, 'Confirm in the portal once you received it.'], 'mail');
+    notify(await usersOf('ADMIN'), id, `Confirm the returned money of ${ref}`, [`${req.user.name} says the unspent money of ${ref} (${R.money(Math.abs(Number(r.balance)))}) was returned to the Admin.`, 'Confirm in the portal once you received it.'], 'mail');
   } else if (to === 'LIQUIDATED') {
-    if (name === 'liquidate') notify(requester, id, `Request ${ref} was liquidated`, [`Finance liquidated ${ref} (${amount}). No balance is left.`].concat(remarks ? [`Remarks: ${remarks}`] : []));
-    if (name === 'liquidate' && liquidatorP.id !== r.requester_id) notify(liquidatorP, id, `Your liquidation of ${ref} was confirmed by Finance`, [], 'app');
-    else if (name === 'confirm') notify(requester, id, `${ref} is settled: Finance confirmed the returned balance`, [`Finance confirmed receiving the returned balance of ${ref}. It is now liquidated.`]);
-    else notify(await usersOf('FIN'), id, `${ref} is settled: the requester confirmed receiving the reimbursement`, [`${req.user.name} confirmed receiving the reimbursement for ${ref}. It is now liquidated.`], 'app');
-  } else notify(requester, id, `Request ${ref} was returned`, [`${req.user.name} returned ${ref}.`, `Reason: ${remarks}`, 'Edit it and resubmit from the portal.'], 'mail');
+    if (name === 'liquidate') notify(requester, id, `Request ${ref} was liquidated`, [`Finance confirmed the amount spent for ${ref} (${amount}). It is now liquidated.`].concat(remarks ? [`Remarks: ${remarks}`] : []));
+    else if (name === 'confirm') {
+      notify(requester, id, `${ref} is liquidated: the Admin confirmed the returned money`, [`The Admin confirmed receiving the unspent money of ${ref}. It is now liquidated.`]);
+      notify(await usersOf('FIN'), id, `${ref} is liquidated: the Admin received the returned money`, [], 'app');
+    }
+    else notify(await usersOf('FIN'), id, `${ref} is liquidated: the requester confirmed receiving the reimbursement`, [`${req.user.name} confirmed receiving the reimbursement for ${ref}. It is now liquidated.`], 'app');
+  }
 
   if (name === 'approve' && r.requester_id !== req.user.id) {      // tell the requester how far it got (bell only, no e-mail)
-    const next = to === 'PENDING_APPROVAL' ? `now with ${r.approver_name} (${ROLES[r.approver_role]})` : to === 'PENDING_GM' ? 'now with a General Manager' : to === 'PENDING_FINANCE' ? 'now with Finance' : 'now with the Admin to release the budget';
+    const next = to === 'PENDING_GM' ? 'now with a General Manager' : to === 'PENDING_FINANCE' ? 'now with Finance' : 'now with the Admin to release the budget';
     notify(requester, id, `${ref} was approved by ${req.user.name} (${ROLES[req.user.role]}): ${next}`, [], 'app');
   }
 
-  const msg = { return: `${ref} returned to ${r.requester_name}.`, release: `Budget released for ${ref}.`, liquidate: to === 'LIQUIDATED' ? `${ref} liquidated.` : `${ref} liquidated. The balance is now being settled.`, approve: `${ref} approved.`,
-    sendback: `Liquidation of ${ref} sent back to ${r.liquidator_name}.`,
-    topup: `Reimbursement paid for ${ref}.`, receive: `${ref} is settled.`, giveback: `${ref}: balance marked as returned. Finance will confirm it.`, confirm: `${ref} is settled.` };
+  const msg = { return: `${ref} returned to ${r.requester_name}.`, release: `Budget released for ${ref}.`, approve: `${ref} approved.`,
+    amountok: `Amount for ${ref} approved and sent to Finance.`, amountback: `Amount for ${ref} returned to ${r.requester_name}.`,
+    liquidate: to === 'LIQUIDATED' ? `${ref} liquidated.` : to === 'PENDING_TOPUP' ? `${ref} confirmed. The Admin now releases the reimbursement.` : `${ref} confirmed. The requester now returns the unspent money.`,
+    sendback: to === 'RELEASED' ? `Amount for ${ref} returned to ${r.requester_name}.` : `Amount for ${ref} returned to the ${R.amountRoute(r) === 'gm' ? 'General Manager' : 'Account Manager'}.`,
+    topup: `Reimbursement released for ${ref}.`, receive: `${ref} is liquidated.`, giveback: `${ref}: money marked as returned. The Admin will confirm it.`, confirm: `${ref} is liquidated.` };
   req.flash('success', msg[name]);
   res.redirect(done);
 });
 
-router.post('/requests/:id/approve', requireLogin, step('approve'));
-router.post('/requests/:id/return', requireLogin, step('return'));
-router.post('/requests/:id/release', requireLogin, step('release'));
-router.post('/requests/:id/liquidate', requireLogin, step('liquidate'));
-router.post('/requests/:id/sendback', requireLogin, step('sendback'));
-router.post('/requests/:id/topup', requireLogin, step('topup'));
-router.post('/requests/:id/receive', requireLogin, step('receive'));
-router.post('/requests/:id/giveback', requireLogin, step('giveback'));
-router.post('/requests/:id/confirm', requireLogin, step('confirm'));
+['approve', 'return', 'release', 'amountok', 'amountback', 'liquidate', 'sendback', 'topup', 'receive', 'giveback', 'confirm']
+  .forEach((name) => router.post(`/requests/:id/${name}`, requireLogin, step(name)));
 
-// ---------- Assigned liquidator: submits the amount spent and the receipts. Finance then confirms. ----------
+// ---------- Submit amount: the requester enters the amount spent and attaches the receipts after release ----------
 router.post('/requests/:id/liquidation', requireLogin,
   up.receive((req) => `/requests/${Number(req.params.id) || 0}#return`), verifyCsrfBody, wrap(async (req, res) => {
     const id = idOf(req);
     const r = id && await loadRequest(id);
     if (!r || !R.canView(req.user, r)) { up.removeFiles(req.files); return notFound(res); }
     const back = `/requests/${id}`;
-    if (r.status !== 'RELEASED' || R.liquidatorOf(r) !== req.user.id) { up.removeFiles(req.files); req.flash('error', 'That action is not available on this request right now.'); return res.redirect(back); }
+    if (r.status !== 'RELEASED' || r.requester_id !== req.user.id) { up.removeFiles(req.files); req.flash('error', 'That action is not available on this request right now.'); return res.redirect(back); }
     const files = up.collectAttachments(req);
     const amount = R.toCents(req.body.spent_amount);
     const remarks = String(req.body.remarks || '').replace(/\r\n/g, '\n').trim() || null;
@@ -517,10 +526,11 @@ router.post('/requests/:id/liquidation', requireLogin,
       if ((req.files || []).length) req.flash('error', 'Your receipts were not saved. Please attach them again.');
       return res.redirect(`${back}#return`);
     }
+    const to = R.afterAmountSubmit(r);
     const uploaded = files.attachments.map((a) => a.file);
     try {
       await tx(async (c) => {
-        const [u] = await c.query("UPDATE requests SET status = 'PENDING_LIQ_REVIEW', liq_submitted_amount = ?, liq_submitted_at = NOW(), return_remarks = NULL WHERE id = ? AND status = 'RELEASED'", [R.toDecimal(amount), id]);
+        const [u] = await c.query("UPDATE requests SET status = ?, liq_submitted_amount = ?, liq_submitted_at = NOW(), return_remarks = NULL WHERE id = ? AND status = 'RELEASED' AND requester_id = ?", [to, R.toDecimal(amount), id, req.user.id]);
         if (u.affectedRows !== 1) throw new Stale();
         if (files.attachments.length) await c.query('INSERT INTO liquidation_receipts (request_id, stored_name, original_name, size_bytes, uploaded_by) VALUES ?', [files.attachments.map((a) => [id, a.file, a.original, a.size, req.user.id])]);
         await addHistory(c, id, req.user.id, 'LIQ_SUBMITTED', `Spent ${R.money(amount / 100)} of ${R.money(r.total)} released. ${files.attachments.length} receipt(s) attached.${remarks ? ' Remarks: ' + remarks : ''}`);
@@ -531,9 +541,10 @@ router.post('/requests/:id/liquidation', requireLogin,
       throw e;
     }
     const ref = R.refNo(r);
-    notify(await usersOf('FIN'), id, `Liquidation of ${ref} is ready to confirm`, [`${req.user.name} submitted the liquidation of ${ref}: ${R.money(amount / 100)} spent of ${R.money(r.total)} released.`, 'Check the receipts and confirm it from the Liquidation tab.'], 'mail');
-    if (r.requester_id !== req.user.id) notify({ id: r.requester_id, email: r.requester_email }, id, `${req.user.name} submitted the liquidation of ${ref}`, [], 'app');
-    req.flash('success', `Liquidation of ${ref} submitted to Finance.`);
+    const who = to === 'PENDING_LIQ_REVIEW' ? 'Finance' : R.amountRoute(r) === 'gm' ? 'the General Managers of your AG' : r.approver_name;
+    notify(await amountReviewers(r), id, `Amount spent for ${ref} is ready for your ${to === 'PENDING_LIQ_REVIEW' ? 'confirmation' : 'review'}`,
+      [`${req.user.name} submitted ${R.money(amount / 100)} spent for ${ref} (${R.money(r.total)} released).`, 'Check the receipts and approve it from the Liquidation tab.'], 'mail');
+    req.flash('success', `Amount for ${ref} submitted to ${who}.`);
     res.redirect(req.body.from === 'liquidation' ? '/liquidation' : back);
   }));
 
@@ -547,14 +558,16 @@ async function visibleRows(u, where, params) {
 }
 router.get('/liquidation', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'ADMIN'), wrap(async (req, res) => {
   const u = req.user;
-  const rows = await visibleRows(u, 'r.status IN (?)', [R.UNLIQUIDATED.concat(R.SETTLING, ['LIQUIDATED'])]);
+  const rows = await visibleRows(u, 'r.status IN (?)', [R.UNLIQUIDATED.concat(R.SETTLING, ['LIQUIDATED', 'CLOSED'])]);
   const outstanding = limitApplies(u) ? await outstandingOf(u.id) : null;
   res.render('liquidation', {
     ROLES,
-    waiting: rows.filter((r) => R.UNLIQUIDATED.includes(r.status)),
+    toSubmit: rows.filter((r) => r.status === 'RELEASED'),
+    inReview: rows.filter((r) => R.AMOUNT_STEPS.includes(r.status)),
     settling: rows.filter((r) => R.SETTLING.includes(r.status)),
     reimbursements: rows.filter((r) => r.status === 'PENDING_TOPUP'),
     completed: rows.filter((r) => r.status === 'LIQUIDATED').slice(0, 100),
+    closed: rows.filter((r) => r.status === 'CLOSED').slice(0, 100),
     outstanding, limitCents: R.LIMIT_CENTS,
   });
 }));
@@ -578,10 +591,10 @@ router.get('/reports', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'A
   if (range.ag) { conds.push('u.ag_no = ?'); params.push(range.ag); }
   if (range.status) { conds.push('r.status = ?'); params.push(range.status); }
   const rows = await visibleRows(u, conds.join(' AND '), params);
-  // Released budgets whose liquidation is still not submitted after LIQUIDATION_DAYS days (default 7).
-  const cutoff = Date.now() - Reminders.DAYS * 24 * 60 * 60 * 1000;
-  const overdue = (await visibleRows(u, "r.status = 'RELEASED'", [])).filter((r) => r.released_at && new Date(r.released_at).getTime() < cutoff)
-    .sort((a, b) => new Date(a.released_at) - new Date(b.released_at));
+  // Aging: released requests with no amount submitted, from day 15 (warned) until they close on day 30.
+  const now = Date.now();
+  const aging = (await visibleRows(u, "r.status = 'RELEASED' AND r.liq_submitted_at IS NULL", []))
+    .map((r) => ({ r, a: R.agingOf(r, now) })).filter((x) => x.a && x.a.warned).sort((x, y) => x.a.daysLeft - y.a.daysLeft);
   const sum = (list, f) => list.reduce((a, r) => a + R.cents(f(r)), 0) / 100;
   const group = (keyOf, labelOf) => {
     const m = new Map();
@@ -612,13 +625,13 @@ router.get('/reports', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'A
   const byRequester = group((r) => r.requester_id, (r) => `${r.requester_name} (${ROLES[r.requester_role] || r.requester_role})`);
   const byStatus = Object.keys(R.STATUS).map((k) => ({ key: k, label: R.STATUS[k], count: rows.filter((r) => r.status === k).length, amount: sum(rows.filter((r) => r.status === k), (r) => r.total) })).filter((s) => s.count);
   if (req.query.format === 'csv') {
-    const lines = [['Ref No.', 'Type', 'JO No.', 'Project name', 'Requester', 'Role', 'Status', 'Amount', 'Liquidated amount', 'Balance', 'Liquidator', 'Submitted', 'Released', 'Liquidated']]
-      .concat(rows.map((r) => [R.refNo(r), r.request_type, r.jo_no, r.project_name, r.requester_name, ROLES[r.requester_role] || r.requester_role, R.STATUS[r.status], r.total, r.liquidated_amount, r.balance, r.liquidator_name,
+    const lines = [['Ref No.', 'Type', 'JO No.', 'Project name', 'Requester', 'Role', 'Status', 'Amount', 'Amount submitted', 'Amount approved', 'Liquidated amount', 'Balance', 'Activity date', 'Submitted', 'Released', 'Liquidated']]
+      .concat(rows.map((r) => [R.refNo(r), r.request_type, r.jo_no, r.project_name, r.requester_name, ROLES[r.requester_role] || r.requester_role, R.STATUS[r.status], r.total, r.liq_submitted_amount, r.liq_approved_amount, r.liquidated_amount, r.balance, r.activity_ymd || '',
         R.fmtDate(r.created_at), r.released_at ? R.fmtDate(r.released_at) : '', r.liquidated_at ? R.fmtDate(r.liquidated_at) : '']));
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="ba-portal-report.csv"', 'Cache-Control': 'no-store' });
     return res.send('\ufeff' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n'));
   }
-  res.render('reports', { range, overdue, spending, DAYS: Reminders.DAYS, AG_GROUPS: R.AG_GROUPS, byProject, byRequester, byStatus, total: { count: rows.length, released: sum(rows.filter((r) => R.DONE.includes(r.status)), (r) => r.total), unliquidated: sum(rows.filter((r) => R.UNLIQUIDATED.includes(r.status)), (r) => r.total) }, limited: rows.length >= 500 });
+  res.render('reports', { range, aging, spending, WARN_DAY: R.WARN_DAY, AG_GROUPS: R.AG_GROUPS, byProject, byRequester, byStatus, total: { count: rows.length, released: sum(rows.filter((r) => R.DONE.includes(r.status)), (r) => r.total), unliquidated: sum(rows.filter((r) => R.UNLIQUIDATED.includes(r.status)), (r) => r.total) }, limited: rows.length >= 500 });
 }));
 
 // ---------- Notifications (the bell) ----------
@@ -650,11 +663,11 @@ router.get('/files/:name', requireLogin, wrap(async (req, res) => {
   const name = req.params.name;
   if (!R.FILE_NAME_RE.test(name)) return notFound(res);
   const [rows] = await pool.query(
-    `SELECT r.requester_id, r.approver_id, r.ae_reviewer_id, r.liquidator_id FROM request_items i JOIN requests r ON r.id = i.request_id WHERE i.photo_file = ?
+    `SELECT r.requester_id, r.approver_id, r.ae_reviewer_id FROM request_items i JOIN requests r ON r.id = i.request_id WHERE i.photo_file = ?
      UNION ALL
-     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id, r.liquidator_id FROM request_attachments a JOIN requests r ON r.id = a.request_id WHERE a.stored_name = ?
+     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id FROM request_attachments a JOIN requests r ON r.id = a.request_id WHERE a.stored_name = ?
      UNION ALL
-     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id, r.liquidator_id FROM liquidation_receipts l JOIN requests r ON r.id = l.request_id WHERE l.stored_name = ? LIMIT 1`, [name, name, name]);
+     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id FROM liquidation_receipts l JOIN requests r ON r.id = l.request_id WHERE l.stored_name = ? LIMIT 1`, [name, name, name]);
   if (!rows[0] || !R.canView(req.user, rows[0])) return notFound(res);
   res.set({ 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
   res.sendFile(name, { root: up.UPLOAD_DIR }, (err) => { if (err && !res.headersSent) notFound(res); });

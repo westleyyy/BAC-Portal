@@ -20,7 +20,7 @@
 <% } else if (mode === 'ae') { %>
   <div class="stats">
     <% cards.forEach(function (c) { %>
-      <a class="stat" href="/dashboard/list/<%= c.key %>"><b><%= c.count %></b><span><%= c.label %></span><em>View list</em></a>
+      <a class="stat<%= c.key === 'you' && c.count ? ' primary' : '' %>" href="/dashboard/list/<%= c.key %>"><b><%= c.count %></b><span><%= c.label %></span><em>View list</em></a>
     <% }) %>
   </div>
   <% if (returnedCount) { %><div class="alert warn" role="status"><%= returnedCount %> request<%= returnedCount === 1 ? ' was' : 's were' %> returned to you and need<%= returnedCount === 1 ? 's' : '' %> your changes.</div><% } %>
@@ -30,57 +30,11 @@
     <p class="muted">Released but not yet liquidated: <strong><%= money(outstanding / 100) %></strong> of your <%= money(limitCents / 100) %> limit.</p>
   <% } %>
 
-  <% if (approvals) { %>
-  <section class="card" id="pending-approvals">
-    <h2>Pending approvals <span class="tab-count"><%= approvals.length %></span></h2>
-    <p class="muted">Requests from Project Supervisors and Base Leaders who chose you as their reviewing Account Executive. Approve to send them to their Account Manager or General Manager, or return them with remarks.</p>
-    <% if (!approvals.length) { %>
-      <p class="empty">Nothing waiting for your approval.</p>
-    <% } else { %>
-    <div class="tw">
-      <table>
-        <thead><tr><th>Ref No.</th><th>Requester</th><th>Project name</th><th>Purpose</th><th class="num">Amount</th><th>Next approver</th><th><span class="sr">Actions</span></th></tr></thead>
-        <tbody>
-          <% approvals.forEach(function (r) { %>
-            <tr>
-              <td class="amt"><strong><%= refNo(r) %></strong></td>
-              <td><%= r.requester_name %><small class="muted"><%= ROLES[r.requester_role] %></small></td>
-              <td><%= r.project_name || '-' %></td>
-              <td class="purpose"><%= r.purpose %></td>
-              <td class="num"><%= money(r.total) %></td>
-              <td><%= r.approver_name %><small class="muted"><%= ROLES[r.approver_role] %></small></td>
-              <td>
-                <div class="actions">
-                  <form method="post" action="/requests/<%= r.id %>/approve" data-confirm="Approve <%= refNo(r) %> (<%= money(r.total) %>) and send it to <%= r.approver_name %>?">
-                    <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="dashboard">
-                    <button type="submit" class="btn small">Approve</button>
-                  </form>
-                  <a class="btn small outline" href="/requests/<%= r.id %>">View details</a>
-                </div>
-                <details class="inline-return">
-                  <summary>Return</summary>
-                  <form method="post" action="/requests/<%= r.id %>/return">
-                    <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="dashboard">
-                    <label for="rm-<%= r.id %>" class="sr">Reason for returning <%= refNo(r) %></label>
-                    <textarea name="remarks" id="rm-<%= r.id %>" rows="2" minlength="3" maxlength="500" required placeholder="What needs to be corrected?"></textarea>
-                    <button type="submit" class="btn small danger">Return request</button>
-                  </form>
-                </details>
-              </td>
-            </tr>
-          <% }) %>
-        </tbody>
-      </table>
-    </div>
-    <% } %>
-  </section>
-  <% } %>
-
   <% if (toLiquidate.length) { %>
   <section class="card">
-    <h2>Waiting for your liquidation</h2>
-    <p class="muted">Budgets released where you are the liquidator. Submit the amount spent and the receipts; Finance then confirms.</p>
-    <%- include('partials/request-table', { rows: toLiquidate }) %>
+    <h2>Submit the amount spent</h2>
+    <p class="muted">Budgets released to you. Open each one and press Submit amount with the receipts. Your first-level approver checks it, then Finance confirms. A request with no amount after <%= AGING_DAYS %> days is Closed.</p>
+    <%- include('partials/request-table', { rows: toLiquidate, showWhere: true }) %>
   </section>
   <% } %>
 
@@ -124,7 +78,7 @@
 
   <section class="card">
     <h2>Needs your action</h2>
-    <p class="muted">Open View details to approve, return<%= currentUser.role === 'ADMIN' ? ', release the budget' : '' %><%= currentUser.role === 'FIN' ? ' or liquidate' : '' %>.</p>
+    <p class="muted">Open View details to act: approve or return<%= currentUser.role === 'ADMIN' ? ', release a budget or a reimbursement' : '' %><%= currentUser.role === 'FIN' ? ', confirm an amount spent or returned money' : '' %><%= ['AM','GM'].includes(currentUser.role) ? ', approve an amount spent, or submit the amount spent for your own request' : '' %>.</p>
     <%- include('partials/request-table', { rows: mine }) %>
     <p class="muted" style="margin-top:12px"><a href="/requests">See all requests</a></p>
   </section>
