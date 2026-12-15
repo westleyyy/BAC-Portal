@@ -11,7 +11,41 @@ const router = express.Router();
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 12);   // keeps login timing the same for unknown users
 const MAX_LOGIN_FAILS = 5;
 const LOCK_MS = 10 * 60 * 1000;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const RESET_COOLDOWN_MS = 60 * 1000;
+const RESET_WINDOW_MS = 15 * 60 * 1000;
+const MAX_RESET_REQUESTS = 3;
+const loginAttempts = new Map();
+const otpRequests = new Map();
 const secret = () => process.env.SESSION_SECRET;
+
+const normalizeIdentifier = (value) => String(value || '').trim().toLowerCase();
+const minutesRemaining = (until, now) => Math.max(1, Math.ceil((until - now) / 60000));
+const waitText = (ms) => {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'}`;
+  const minutes = Math.ceil(seconds / 60);
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+};
+
+function recordLoginFailure(identifier, now) {
+  const attempt = loginAttempts.get(identifier) || { failures: 0, lockedUntil: 0 };
+  attempt.failures += 1;
+  if (attempt.failures >= MAX_LOGIN_FAILS) attempt.lockedUntil = now + LOGIN_LOCK_MS;
+  loginAttempts.set(identifier, attempt);
+}
+
+function otpRequestStatus(identifier, now) {
+  const timestamps = (otpRequests.get(identifier) || []).filter((time) => now - time < RESET_WINDOW_MS);
+  if (timestamps.length) {
+    const cooldown = RESET_COOLDOWN_MS - (now - timestamps[timestamps.length - 1]);
+    if (cooldown > 0) return { allowed: false, wait: cooldown, reason: 'cooldown' };
+  }
+  if (timestamps.length >= MAX_RESET_REQUESTS) {
+    return { allowed: false, wait: RESET_WINDOW_MS - (now - timestamps[0]), reason: 'limit' };
+  }
+  return { allowed: true, timestamps };
+}
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false,
@@ -171,6 +205,17 @@ router.post('/verify-otp', authLimiter, wrap(async (req, res) => {
 router.post('/resend-otp', authLimiter, wrap(async (req, res) => {
   const user = await pendingUser(req);
   if (!user) return res.redirect('/login');
+  const identifier = normalizeIdentifier(user.email);
+  const now = Date.now();
+  const requestStatus = otpRequestStatus(identifier, now);
+  if (!requestStatus.allowed) {
+    const message = requestStatus.reason === 'cooldown'
+      ? `Please wait ${waitText(requestStatus.wait)} before requesting another OTP.`
+      : `Too many OTP requests. Please wait ${waitText(requestStatus.wait)} before trying again.`;
+    req.flash('error', message);
+    return res.redirect('/verify-otp');
+  }
+  otpRequests.set(identifier, [...requestStatus.timestamps, now]);
   const result = await issueOtp(user);
   req.flash(result.ok ? 'success' : 'error', result.message);
   res.redirect('/verify-otp');
@@ -183,19 +228,27 @@ router.get('/login', (req, res) => {
 });
 
 router.post('/login', authLimiter, wrap(async (req, res) => {
-  const identifier = String(req.body.identifier || '').trim().toLowerCase();
+  const identifier = normalizeIdentifier(req.body.identifier);
   const password = String(req.body.password || '');
+  const now = Date.now();
+  const loginAttempt = loginAttempts.get(identifier);
+  if (loginAttempt && loginAttempt.lockedUntil > now) {
+    res.flashNow('error', `Too many failed attempts. Try again in ${minutesRemaining(loginAttempt.lockedUntil, now)} minute${minutesRemaining(loginAttempt.lockedUntil, now) === 1 ? '' : 's'}.`);
+    return res.status(429).render('login', { identifier });
+  }
+  if (loginAttempt && loginAttempt.lockedUntil <= now) loginAttempts.delete(identifier);
+
   const canon = v.isValidGmail(identifier) ? v.canonicalGmail(identifier) : null;
   const [rows] = await pool.query('SELECT * FROM users WHERE username = ? OR email_canonical = ? LIMIT 1', [identifier, canon]);
   const user = rows[0];
-  const now = Date.now();
 
   if (user && Number(user.locked_until) > now) {
-    res.flashNow('error', 'Too many failed attempts. Please try again in a few minutes.');
+    res.flashNow('error', `Too many failed attempts. Try again in ${minutesRemaining(Number(user.locked_until), now)} minute${minutesRemaining(Number(user.locked_until), now) === 1 ? '' : 's'}.`);
     return res.status(429).render('login', { identifier });
   }
   const match = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
   if (!user || !match) {
+    recordLoginFailure(identifier, now);
     if (user) {
       const fails = user.failed_logins + 1;
       await pool.query('UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?',
@@ -204,6 +257,7 @@ router.post('/login', authLimiter, wrap(async (req, res) => {
     res.flashNow('error', 'Incorrect username/Gmail or password.');
     return res.status(401).render('login', { identifier });
   }
+  loginAttempts.delete(identifier);
   await pool.query('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', [user.id]);
 
   if (user.frozen) {
@@ -241,14 +295,24 @@ router.get('/forgot-password', (req, res) => {
 });
 
 router.post('/forgot-password', authLimiter, wrap(async (req, res) => {
-  const identifier = String(req.body.identifier || '').trim().toLowerCase().slice(0, 254);
+  const identifier = normalizeIdentifier(req.body.identifier).slice(0, 254);
+  const now = Date.now();
+  const requestStatus = otpRequestStatus(identifier, now);
+  if (!requestStatus.allowed) {
+    const message = requestStatus.reason === 'cooldown'
+      ? `Please wait ${waitText(requestStatus.wait)} before requesting another reset code.`
+      : `Too many reset requests. Please wait ${waitText(requestStatus.wait)} before trying again.`;
+    res.flashNow('error', message);
+    return res.status(429).render('forgot-password', { identifier });
+  }
+  otpRequests.set(identifier, [...requestStatus.timestamps, now]);
+
   const canon = v.isValidGmail(identifier) ? v.canonicalGmail(identifier) : null;
   const [rows] = await pool.query('SELECT * FROM users WHERE username = ? OR email_canonical = ? LIMIT 1', [identifier, canon]);
   const user = rows[0];
   req.session.resetUserId = user ? user.id : 0;
 
   if (user && user.email_verified && !user.frozen) {
-    const now = Date.now();
     const last = Number(user.otp_last_sent_at) || 0;
     const count = now - last < 3600 * 1000 ? user.otp_send_count : 0;
     if (now - last >= otp.RESEND_COOLDOWN_MS && count < otp.MAX_SENDS_PER_HOUR) {
