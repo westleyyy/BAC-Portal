@@ -1,7 +1,14 @@
-<% var at = { PENDING_APPROVAL: 'Approval', PENDING_GM: 'GM', PENDING_FINANCE: 'Finance', PENDING_RELEASE: 'Release', RETURNED: '' }[r.status];
-   var steps = ['Approval', 'GM', 'Finance', 'Release', 'Liquidation'].filter(function (s) { return s !== 'GM' || r.approver_role === 'AM' || at === 'GM'; });
-   var now = r.status === 'LIQUIDATED' ? steps.length : steps.indexOf(at === undefined ? 'Liquidation' : at); %>
-<% if (r.status !== 'RETURNED') { %>
+<% var at = { PENDING_AE: 'AE review', PENDING_APPROVAL: 'Approval', PENDING_GM: 'GM', PENDING_FINANCE: 'Finance', PENDING_RELEASE: 'Release', RELEASED: 'Liquidation', PENDING_LIQ_REVIEW: 'Liquidation' }[r.status];
+   if (SETTLING.includes(r.status)) at = 'Settlement';
+   var settles = at === 'Settlement' || (r.status === 'LIQUIDATED' && r.balance !== null && r.balance !== undefined && Number(r.balance) !== 0);
+   var steps = ['AE review', 'Approval', 'GM', 'Finance', 'Release', 'Liquidation', 'Settlement'].filter(function (s) {
+     if (s === 'AE review') return !!r.ae_reviewer_id || at === s;
+     if (s === 'GM') return (r.approver_role === 'AM' && needsGm(cents(r.total))) || at === s;
+     if (s === 'Settlement') return settles;
+     return true;
+   });
+   var now = r.status === 'LIQUIDATED' ? steps.length : steps.indexOf(at); %>
+<% if (r.status !== 'RETURNED' && (now >= 0)) { %>
 <ol class="progress" aria-label="Request progress">
   <% steps.forEach(function (s, i) { %><li class="<%= i < now ? 'done' : i === now ? 'now' : '' %>" <%- i === now ? 'aria-current="step"' : '' %>><%= s %><span class="sr"><%= i < now ? ' done' : '' %></span></li><% }) %>
 </ol>

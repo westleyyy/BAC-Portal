@@ -72,6 +72,13 @@ For testing without real email, add `OTP_DEV_CONSOLE=1` to `.env`: the code prin
 2. Run `npm run migrate` once. It adds every new table and column (projects, notifications, AG No., reference numbers, Liquidated status, and the older ones) and is safe to run again. Existing requests with a JO number get a JB reference.
 3. Optional in `.env`: `APP_URL` (links in e-mails) and `UPLOAD_DIR`.
 
+### December 2026 update: approvals, liquidation and reimbursement
+Run **one** of these once on the existing database (both are safe to run again, and only add things):
+- `npm run migrate`, or
+- the SQL file `migrations/2026-12-approvals-liquidation.sql` in MySQL Workbench / the Railway MySQL console.
+
+It adds the Logistics, Purchasing, Project Supervisor and Base Leader roles, the AE review and liquidation statuses, the reviewing AE and liquidator columns, the `liquidation_receipts` and `jo_history` tables, and renames JB/BR reference numbers to JV. Existing requests get their requester as liquidator. See `CHANGES-approvals-liquidation.md` for what changed.
+
 ## Forgot password
 Log in page > "Forgot password?" > enter Gmail or username > a 6-digit code is e-mailed (valid 5 minutes, 5 tries, one use) > choose a new password. The page answers the same way whether or not the account exists, frozen or unverified accounts get no code, and the owner gets a "password changed" notice by e-mail.
 

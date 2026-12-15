@@ -21,7 +21,7 @@ if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);   // needed behi
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.disable('x-powered-by');
-Object.assign(app.locals, { money: R.money, refNo: R.refNo, statusClass: R.statusClass, fmtDate: R.fmtDate, STATUS: R.STATUS, ROLES, fmtSize: R.fmtSize, whereIs: R.whereIs, todoText: R.todoText, DONE: R.DONE });
+Object.assign(app.locals, { money: R.money, refNo: R.refNo, statusClass: R.statusClass, fmtDate: R.fmtDate, STATUS: R.STATUS, ROLES, fmtSize: R.fmtSize, whereIs: R.whereIs, todoText: R.todoText, DONE: R.DONE, SETTLING: R.SETTLING, needsGm: R.needsGm, cents: R.cents });
 app.use(helmet({
   contentSecurityPolicy: {
     directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), 'upgrade-insecure-requests': isProd ? [] : null },
@@ -46,7 +46,6 @@ app.get('/', (req, res) => res.redirect(req.session.userId ? '/dashboard' : '/lo
 app.use('/', require('./routes/auth'));
 app.use('/', require('./routes/requests'));
 app.use('/admin', require('./routes/admin'));
-app.use('/reports', require('./routes/reports'));
 
 app.use((req, res) => res.status(404).render('error', { title: 'Page not found', message: 'That page does not exist.' }));
 app.use((err, req, res, next) => {          // eslint-disable-line no-unused-vars
@@ -56,4 +55,5 @@ app.use((err, req, res, next) => {          // eslint-disable-line no-unused-var
 
 const port = Number(process.env.PORT) || 3000;
 require('./lib/reminders').start();
+require('./lib/backup-schedule').start();
 app.listen(port, () => console.log(`Portal running at http://localhost:${port}`));

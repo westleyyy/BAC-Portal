@@ -148,6 +148,15 @@ a.stat em{display:block;font-style:normal;font-size:12px;color:var(--pt);margin-
 .badge.inline{margin-left:8px;vertical-align:middle}
 .jo-input{width:110px}
 
+/* Pending approvals: inline return form, liquidation and reports */
+.inline-return{margin-top:6px;font-size:13px}
+.inline-return summary{cursor:pointer;color:var(--mu)}
+.inline-return form{margin-top:6px;display:grid;gap:6px;max-width:280px}
+.subhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.filters{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:0 0 16px}
+.filters label{margin:0;font-size:13px}.filters input{width:auto}
+.receipts{margin:10px 0 0}
+
 /* ---- UI upgrade ---- */
 td{vertical-align:middle}td small.muted{margin:2px 0 0}
 tr[data-href]{cursor:pointer}tr[data-href]:hover{background:rgba(66,48,145,.07)}
@@ -181,6 +190,3 @@ tr[data-href]{cursor:pointer}tr[data-href]:hover{background:rgba(66,48,145,.07)}
   .login-brand p{font-size:15px}
   .login-plate{padding:14px 18px}.login-plate img{width:200px}
 }
-
-.jo-picks{display:flex;flex-wrap:wrap;gap:8px 20px;max-height:180px;overflow-y:auto;margin:16px 0 0;padding:12px;border:1px solid var(--bd);border-radius:10px}
-.jo-picks legend{font-weight:700;font-size:14px}

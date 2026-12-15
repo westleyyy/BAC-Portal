@@ -12,7 +12,7 @@ const userId = (req) => { const n = Number(req.params.id); return Number.isInteg
 router.get('/users', wrap(async (req, res) => {
   const [users] = await pool.query(
     `SELECT u.id, u.full_name, u.username, u.email, u.role, u.ag_no, u.email_verified, u.approved, u.frozen, u.created_at,
-       ((SELECT COUNT(*) FROM requests r WHERE r.requester_id = u.id OR r.approver_id = u.id)
+       ((SELECT COUNT(*) FROM requests r WHERE r.requester_id = u.id OR r.approver_id = u.id OR r.ae_reviewer_id = u.id OR r.liquidator_id = u.id)
         + (SELECT COUNT(*) FROM request_history h WHERE h.actor_id = u.id)) AS activity
      FROM users u ORDER BY u.created_at DESC`);
   res.render('admin-users', { users, ROLES, AG_GROUPS });
@@ -147,7 +147,7 @@ router.post('/users/:id/delete', wrap(async (req, res) => {
   if (id === req.session.userId) { req.flash('error', 'You cannot delete your own account.'); return res.redirect('/admin/users'); }
   const refused = 'This person has request history, so the account cannot be deleted. Freeze it instead.';
   const [[a]] = await pool.query(
-    'SELECT ((SELECT COUNT(*) FROM requests WHERE requester_id = ? OR approver_id = ?) + (SELECT COUNT(*) FROM request_history WHERE actor_id = ?)) AS n', [id, id, id]);
+    'SELECT ((SELECT COUNT(*) FROM requests WHERE requester_id = ? OR approver_id = ? OR ae_reviewer_id = ? OR liquidator_id = ?) + (SELECT COUNT(*) FROM request_history WHERE actor_id = ?)) AS n', [id, id, id, id, id]);
   if (a.n > 0) { req.flash('error', refused); return res.redirect('/admin/users'); }
   try {
     const [r] = await pool.query('DELETE FROM users WHERE id = ?', [id]);

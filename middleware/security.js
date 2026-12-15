@@ -21,7 +21,7 @@ function flash(req, res, next) {
 
 // Multipart forms (photo uploads) cannot be checked until the body is parsed, so only these paths may use them;
 // those routes call verifyCsrfBody right after the upload middleware.
-const MULTIPART_PATHS = /^\/requests(\/\d+\/resubmit)?$/;
+const MULTIPART_PATHS = /^\/requests(\/\d+\/(resubmit|liquidation))?$/;
 const formExpired = (res) => res.status(403).render('error', { title: 'Form expired', message: 'Your form expired. Go back, refresh the page and try again.' });
 
 function tokenOk(req) {

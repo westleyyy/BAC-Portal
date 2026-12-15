@@ -13,6 +13,9 @@
   <% if (r.status === 'RETURNED' && r.return_remarks) { %>
     <div class="alert warn" role="status"><strong>Returned with remarks:</strong> <%= r.return_remarks %></div>
   <% } %>
+  <% if (r.status === 'RELEASED' && r.return_remarks) { %>
+    <div class="alert warn" role="status"><strong>Finance sent the liquidation back:</strong> <%= r.return_remarks %></div>
+  <% } %>
 
   <% if (r.status === 'LIQUIDATED' && liquidatedBy) { %>
     <div class="alert success" role="status"><strong>Liquidated</strong> on <%= fmtDate(liquidatedBy.created_at) %> by <%= liquidatedBy.full_name %> (<%= ROLES[liquidatedBy.role] %>).<% if (liquidatedBy.remarks) { %> Remarks: <%= liquidatedBy.remarks %><% } %></div>
@@ -21,14 +24,28 @@
     <div class="alert success" role="status"><strong>Budget released</strong> on <%= fmtDate(releasedBy.created_at) %> by <%= releasedBy.full_name %> (<%= ROLES[releasedBy.role] %>).</div>
   <% } %>
 
-  <% if (r.liquidated_amount !== null && r.liquidated_amount !== undefined) { var bal = Number(r.balance); %>
+  <% if (DONE.includes(r.status)) { var hasLiq = r.liquidated_amount !== null && r.liquidated_amount !== undefined, bal = Number(r.balance); %>
   <section class="card">
     <h2>Liquidation</h2>
     <dl class="facts">
       <div><dt>Released budget</dt><dd><%= money(r.total) %></dd></div>
-      <div><dt>Liquidated amount</dt><dd><%= money(r.liquidated_amount) %></dd></div>
-      <div><dt>Balance</dt><dd><strong><%= money(Math.abs(bal)) %></strong> <small class="muted"><%= bal === 0 ? 'fully liquidated' : bal < 0 ? 'overspent: owed to the requester' : 'unspent: to be returned to Finance' %></small></dd></div>
+      <div><dt>Liquidator</dt><dd><%= r.liquidator_name %></dd></div>
+      <% if (r.liq_submitted_amount !== null && r.liq_submitted_amount !== undefined) { %><div><dt>Amount spent (submitted)</dt><dd><%= money(r.liq_submitted_amount) %> <small class="muted"><%= fmtDate(r.liq_submitted_at) %></small></dd></div><% } %>
+      <% if (hasLiq) { %>
+      <div><dt>Liquidated amount (Finance)</dt><dd><%= money(r.liquidated_amount) %></dd></div>
+      <div><dt>Balance</dt><dd><strong><%= money(Math.abs(bal)) %></strong> <small class="muted"><%= bal === 0 ? 'fully liquidated' : bal < 0 ? 'overspent: reimbursed to the requester by the Admin' : 'unspent: to be returned to Finance' %></small></dd></div>
+      <% } %>
     </dl>
+    <h3>Receipts</h3>
+    <% if (!receipts.length) { %>
+      <p class="empty">No receipts yet.</p>
+    <% } else { %>
+      <ul class="att-list receipts">
+        <% receipts.forEach(function (a) { %>
+          <li><a href="/files/<%= a.stored_name %>" target="_blank" rel="noopener"><%= a.original_name %></a> <small class="muted"><%= fmtSize(a.size_bytes) %>, <%= a.uploaded_by_name %>, <%= fmtDate(a.created_at) %></small></li>
+        <% }) %>
+      </ul>
+    <% } %>
   </section>
   <% } %>
 
@@ -37,8 +54,10 @@
       <div><dt>JO No.</dt><dd><%= r.jo_no || '-' %></dd></div>
       <div><dt>Project name</dt><dd><%= r.project_name || '-' %></dd></div>
       <div><dt>Requester</dt><dd><%= r.requester_name %> <small class="muted"><%= ROLES[r.requester_role] %></small></dd></div>
+      <% if (r.ae_reviewer_id) { %><div><dt>Reviewing Account Executive</dt><dd><%= r.ae_reviewer_name %></dd></div><% } %>
       <div><dt>First-level approver</dt><dd><%= r.approver_name %> <small class="muted"><%= ROLES[r.approver_role] %></small></dd></div>
-      <div><dt>Approval route</dt><dd><%= r.approver_role === 'AM' ? 'Account Manager, General Manager, Finance, Admin' : 'General Manager, Finance, Admin' %></dd></div>
+      <div><dt>Approval route</dt><dd><%= routeText %></dd></div>
+      <div><dt>Liquidator</dt><dd><%= r.liquidator_name %></dd></div>
       <div><dt>Submitted</dt><dd><%= fmtDate(r.created_at) %></dd></div>
       <div><dt>Total</dt><dd><strong><%= money(r.total) %></strong></dd></div>
     </dl>
@@ -92,7 +111,7 @@
       <% if (r.actions.includes('approve')) { %>
         <form method="post" action="/requests/<%= r.id %>/approve">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
-          <button type="submit" class="btn small"><%= r.status === 'PENDING_FINANCE' ? 'Verify and approve' : 'Approve' %></button>
+          <button type="submit" class="btn small"><%= r.status === 'PENDING_FINANCE' ? 'Verify and approve' : r.status === 'PENDING_AE' ? 'Approve and send to ' + r.approver_name : 'Approve' %></button>
         </form>
       <% } %>
       <% if (r.actions.includes('release')) { %>
@@ -102,35 +121,59 @@
         </form>
       <% } %>
     </div>
-    <% if (r.actions.includes('liquidate')) { %>
-    <form method="post" action="/requests/<%= r.id %>/liquidate" class="return-form" id="liq-form" data-total="<%= r.total %>" data-confirm="Record this liquidation for <%= refNo(r) %>?">
+    <% if (r.actions.includes('submitliq')) { %>
+    <form method="post" action="/requests/<%= r.id %>/liquidation" enctype="multipart/form-data" class="return-form" id="liq-form" data-total="<%= r.total %>" data-confirm="Submit this liquidation for <%= refNo(r) %> to Finance?">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
-      <p class="muted">The Admin released <strong><%= money(r.total) %></strong>. Enter the amount that was actually spent (the liquidated amount). The balance is the released budget minus that amount.</p>
+      <p class="muted">You are the liquidator. The Admin released <strong><%= money(r.total) %></strong>. Enter the amount actually spent and attach the receipts. Finance checks them and confirms the liquidation.</p>
+      <label for="liq-amount">Amount spent (&#8369;)</label>
+      <input name="spent_amount" id="liq-amount" inputmode="decimal" required autocomplete="off" placeholder="0.00" value="<%= r.liq_submitted_amount || '' %>">
+      <p class="muted" id="liq-balance" aria-live="polite">Enter the amount to see the balance.</p>
+      <label for="liq-receipts">Receipts (JPG, PNG, WEBP or PDF, up to 5 MB each, <%= maxAttachments %> at a time)</label>
+      <input type="file" name="attachments" id="liq-receipts" multiple accept="image/jpeg,image/png,image/webp,application/pdf" <%= receipts.length ? '' : 'required' %>>
+      <% if (receipts.length) { %><small class="muted">The <%= receipts.length %> receipt(s) already attached are kept. Add more if needed.</small><% } %>
+      <label for="liq-remarks">Remarks (optional)</label>
+      <textarea name="remarks" id="liq-remarks" rows="3" maxlength="500"></textarea>
+      <button type="submit" class="btn small" style="margin-top:10px">Submit liquidation</button>
+    </form>
+    <% } %>
+    <% if (r.actions.includes('liquidate')) { %>
+    <form method="post" action="/requests/<%= r.id %>/liquidate" class="return-form" id="liq-form" data-total="<%= r.total %>" data-confirm="Confirm this liquidation for <%= refNo(r) %>?">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <p class="muted"><strong><%= r.liquidator_name %></strong> submitted <strong><%= money(r.liq_submitted_amount) %></strong> spent of the <%= money(r.total) %> released. Check the receipts above, then confirm. You can correct the amount before confirming.</p>
       <label for="liq-amount">Liquidated amount (&#8369;)</label>
-      <input name="liquidated_amount" id="liq-amount" inputmode="decimal" required autocomplete="off" placeholder="0.00">
+      <input name="liquidated_amount" id="liq-amount" inputmode="decimal" required autocomplete="off" placeholder="0.00" value="<%= r.liq_submitted_amount || '' %>">
       <p class="muted" id="liq-balance" aria-live="polite">Enter the amount to see the balance.</p>
       <ul class="muted">
         <li>Balance 0: done, the request becomes Liquidated.</li>
-        <li>Overspent (negative balance): Finance, then the Admin releases the extra, then the requester confirms receiving it.</li>
+        <li>Overspent (negative balance): the Admin reimburses the difference, then the requester confirms receiving it.</li>
         <li>Unspent (positive balance): Finance, then the requester returns it, then Finance confirms receiving it.</li>
       </ul>
       <label for="liq-remarks">Remarks (optional)</label>
       <textarea name="remarks" id="liq-remarks" rows="3" maxlength="500" placeholder="For example: receipts received and checked"></textarea>
-      <button type="submit" class="btn small" style="margin-top:10px">Liquidate</button>
+      <button type="submit" class="btn small" style="margin-top:10px">Confirm liquidation</button>
+    </form>
+    <% } %>
+    <% if (r.actions.includes('sendback')) { %>
+    <form method="post" action="/requests/<%= r.id %>/sendback" class="return-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
+      <label for="sb-remarks">Send back to the liquidator with remarks</label>
+      <textarea name="remarks" id="sb-remarks" rows="2" minlength="3" maxlength="500" required placeholder="For example: receipt for item 2 is missing"></textarea>
+      <button type="submit" class="btn small danger">Send back</button>
     </form>
     <% } %>
     <% var absBal = r.balance === null || r.balance === undefined ? 0 : Math.abs(Number(r.balance)); %>
     <% if (r.actions.includes('topup')) { %>
-    <form method="post" action="/requests/<%= r.id %>/topup" class="return-form" data-confirm="Release the additional <%= money(absBal) %> for <%= refNo(r) %>?">
+    <form method="post" action="/requests/<%= r.id %>/topup" class="return-form" data-confirm="Pay a reimbursement of <%= money(absBal) %> for <%= refNo(r) %>?">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
-      <p class="muted">Finance liquidated this request: <strong><%= r.requester_name %></strong> spent <strong><%= money(absBal) %></strong> more than the <%= money(r.total) %> released. Release the additional amount, then the requester confirms receiving it.</p>
-      <button type="submit" class="btn small">Release additional <%= money(absBal) %></button>
+      <h3>Reimbursement</h3>
+      <p class="muted">Finance liquidated this request: <strong><%= money(r.liquidated_amount) %></strong> was spent, <strong><%= money(absBal) %></strong> more than the <%= money(r.total) %> released. Pay the difference to <strong><%= r.requester_name %></strong>, then they confirm receiving it.</p>
+      <button type="submit" class="btn small">Reimburse <%= money(absBal) %></button>
     </form>
     <% } %>
     <% if (r.actions.includes('receive')) { %>
     <form method="post" action="/requests/<%= r.id %>/receive" class="return-form" data-confirm="Confirm that you received <%= money(absBal) %>?">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="detail">
-      <p class="muted">You spent <strong><%= money(absBal) %></strong> more than the budget released. The Admin released the additional amount. Confirm once you received it.</p>
+      <p class="muted"><strong><%= money(absBal) %></strong> was spent over the budget released. The Admin paid the reimbursement. Confirm once you received it.</p>
       <button type="submit" class="btn small">I received <%= money(absBal) %></button>
     </form>
     <% } %>
@@ -164,7 +207,7 @@
     <ol class="timeline">
       <% history.forEach(function (h) { %>
         <li>
-          <strong><%= ({ SUBMITTED: 'Submitted', RESUBMITTED: 'Resubmitted', APPROVED: 'Approved by first-level approver', GM_APPROVED: 'Approved by General Manager', FINANCE_APPROVED: 'Verified and approved by Finance', RETURNED: 'Returned to requester', RELEASED: 'Budget released', LIQUIDATED: 'Liquidated by Finance', TOPUP_RELEASED: 'Additional amount released by Admin', RECEIPT_CONFIRMED: 'Requester confirmed receiving the additional amount', BALANCE_RETURNED: 'Requester returned the unspent balance', BALANCE_CONFIRMED: 'Finance confirmed receiving the returned balance' })[h.action] || h.action %></strong>
+          <strong><%= ({ SUBMITTED: 'Submitted', RESUBMITTED: 'Resubmitted', AE_APPROVED: 'Reviewed and approved by Account Executive', APPROVED: 'Approved by first-level approver', LIQ_SUBMITTED: 'Liquidation submitted', LIQ_SENT_BACK: 'Liquidation sent back by Finance', REIMBURSED: 'Reimbursed by Admin', GM_APPROVED: 'Approved by General Manager', FINANCE_APPROVED: 'Verified and approved by Finance', RETURNED: 'Returned to requester', RELEASED: 'Budget released', LIQUIDATED: 'Liquidated by Finance', TOPUP_RELEASED: 'Additional amount released by Admin', RECEIPT_CONFIRMED: 'Requester confirmed receiving the reimbursement', BALANCE_RETURNED: 'Requester returned the unspent balance', BALANCE_CONFIRMED: 'Finance confirmed receiving the returned balance' })[h.action] || h.action %></strong>
           <small class="muted"><%= h.full_name %>, <%= ROLES[h.role] %> | <%= fmtDate(h.created_at) %></small>
           <% if (h.remarks) { %><p class="prewrap"><%= h.remarks %></p><% } %>
         </li>

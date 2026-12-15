@@ -7,19 +7,12 @@ const pool = require('../config/db');
 const R = require('../lib/requests');
 
 (async () => {
-  await pool.query("ALTER TABLE users MODIFY role ENUM('AE','AM','GM','FIN','ADMIN','WEBADMIN') NOT NULL DEFAULT 'AE'");
+  await pool.query("ALTER TABLE users MODIFY role ENUM('AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN','WEBADMIN') NOT NULL DEFAULT 'AE'");
   const [[col]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'frozen'");
   if (col.n === 0) {
     await pool.query('ALTER TABLE users ADD COLUMN frozen TINYINT(1) NOT NULL DEFAULT 0 AFTER approved');
     console.log('Added the "frozen" column to users.');
   }
-  await pool.query(`CREATE TABLE IF NOT EXISTS jo_history (
-    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    old_jo VARCHAR(30) NOT NULL,
-    new_jo VARCHAR(30) NOT NULL,
-    actor_id INT UNSIGNED NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-  ) ENGINE=InnoDB`);
   await pool.query(`CREATE TABLE IF NOT EXISTS request_attachments (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     request_id INT UNSIGNED NOT NULL,
@@ -39,7 +32,7 @@ const R = require('../lib/requests');
     console.log(`Request types are now Budget Request / Payment Request (${m.affectedRows} old request(s) became Payment Request).`);
   }
   // Statuses: PENDING_GM (Account Manager approvals also go through a General Manager) and LIQUIDATED (Finance, after release)
-  await pool.query("ALTER TABLE requests MODIFY status ENUM('PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL'");
+  await pool.query("ALTER TABLE requests MODIFY status ENUM('PENDING_AE','PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','PENDING_LIQ_REVIEW','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL'");
 
   // ---- JO No. / project name / AG No., reference numbers and notifications ----
   const hasCol = async (table, col) => (await pool.query(
@@ -96,6 +89,43 @@ const R = require('../lib/requests');
     CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT fk_notif_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE
   ) ENGINE=InnoDB`);
+  // ---- New roles, AE review, assigned liquidator, liquidation receipts, JO No. history (see migrations/2026-12-approvals-liquidation.sql) ----
+  const hasFk = async (table, name) => (await pool.query(
+    'SELECT COUNT(*) AS n FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = ? AND constraint_name = ?', [table, name]))[0][0].n > 0;
+  if (!(await hasCol('requests', 'ae_reviewer_id'))) await pool.query('ALTER TABLE requests ADD COLUMN ae_reviewer_id INT UNSIGNED NULL AFTER approver_id');
+  if (!(await hasCol('requests', 'liquidator_id'))) {
+    await pool.query('ALTER TABLE requests ADD COLUMN liquidator_id INT UNSIGNED NULL AFTER ae_reviewer_id');
+    const [lq] = await pool.query('UPDATE requests SET liquidator_id = requester_id, updated_at = updated_at WHERE liquidator_id IS NULL');
+    console.log(`Added the liquidator column. ${lq.affectedRows} existing request(s) have their requester as liquidator.`);
+  }
+  if (!(await hasCol('requests', 'liq_submitted_amount'))) await pool.query('ALTER TABLE requests ADD COLUMN liq_submitted_amount DECIMAL(14,2) NULL AFTER return_remarks');
+  if (!(await hasCol('requests', 'liq_submitted_at'))) await pool.query('ALTER TABLE requests ADD COLUMN liq_submitted_at TIMESTAMP NULL AFTER liq_submitted_amount');
+  if (!(await hasFk('requests', 'fk_requests_ae_reviewer'))) await pool.query('ALTER TABLE requests ADD CONSTRAINT fk_requests_ae_reviewer FOREIGN KEY (ae_reviewer_id) REFERENCES users (id)');
+  if (!(await hasFk('requests', 'fk_requests_liquidator'))) await pool.query('ALTER TABLE requests ADD CONSTRAINT fk_requests_liquidator FOREIGN KEY (liquidator_id) REFERENCES users (id)');
+  await pool.query(`CREATE TABLE IF NOT EXISTS liquidation_receipts (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    request_id INT UNSIGNED NOT NULL,
+    stored_name VARCHAR(64) NOT NULL,
+    original_name VARCHAR(100) NOT NULL,
+    size_bytes INT UNSIGNED NOT NULL DEFAULT 0,
+    uploaded_by INT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_receipts_request (request_id),
+    KEY idx_receipts_file (stored_name),
+    CONSTRAINT fk_receipts_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE,
+    CONSTRAINT fk_receipts_user FOREIGN KEY (uploaded_by) REFERENCES users (id)
+  ) ENGINE=InnoDB`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS jo_history (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    old_jo VARCHAR(30) NOT NULL,
+    new_jo VARCHAR(30) NOT NULL,
+    actor_id INT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_jo_history_actor (actor_id),
+    CONSTRAINT fk_jo_history_actor FOREIGN KEY (actor_id) REFERENCES users (id)
+  ) ENGINE=InnoDB`);
+  const [jv] = await pool.query("UPDATE requests SET ref_no = CONCAT('JV', SUBSTRING(ref_no, 3)), updated_at = updated_at WHERE ref_no LIKE 'JB %' OR ref_no LIKE 'BR-%'");
+  if (jv.affectedRows) console.log(`${jv.affectedRows} reference number(s) renamed to JV.`);
   // "Needs your action" items are now read live by the bell. Old stored copies would be counted twice, so mark them read once.
   await pool.query(`UPDATE notifications SET is_read = 1 WHERE is_read = 0 AND (message LIKE '%needs your approval%' OR message LIKE '%needs General Manager approval%'
     OR message LIKE '%is ready for Finance review%' OR message LIKE '%is ready for budget release%' OR message LIKE '%was resubmitted%'

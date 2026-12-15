@@ -58,12 +58,17 @@ test('JO numbers, AG groups and reference numbers', () => {
   assert.strictEqual(R.refNo({ id: 4, ref_no: null }), 'JV-004');
 });
 
-test('liquidate: Finance only, only after release', () => {
-  const r = (status) => ({ status, approver_id: 7, requester_id: 1 });
-  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('RELEASED')), ['liquidate']);
+test('liquidate: the liquidator submits after release, then Finance confirms', () => {
+  const r = (status, extra) => ({ status, approver_id: 7, requester_id: 1, ...extra });
+  assert.deepStrictEqual(R.actionsFor({ id: 1, role: 'AE' }, r('RELEASED')), ['submitliq']);                 // no liquidator picked: the requester
+  assert.deepStrictEqual(R.actionsFor({ id: 1, role: 'AE' }, r('RELEASED', { liquidator_id: 3 })), []);    // someone else was picked
+  assert.deepStrictEqual(R.actionsFor({ id: 3, role: 'LOG' }, r('RELEASED', { liquidator_id: 3 })), ['submitliq']);
+  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('RELEASED')), []);                          // Finance waits for the submission
+  assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('PENDING_LIQ_REVIEW')), ['liquidate', 'sendback']);
   assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('PENDING_RELEASE')), []);
   assert.deepStrictEqual(R.actionsFor({ id: 5, role: 'ADMIN' }, r('RELEASED')), []);
   assert.deepStrictEqual(R.actionsFor({ id: 9, role: 'FIN' }, r('LIQUIDATED')), []);
+  assert.ok(R.canView({ id: 3, role: 'LOG' }, r('RELEASED', { liquidator_id: 3 })));
 });
 
 test('dashboard cards count the right requests', () => {
@@ -127,7 +132,7 @@ test('a General Manager can approve their own request, an Account Manager cannot
 
 test('pending stages are counted and described in plain words', () => {
   const rows = [{ status: 'PENDING_APPROVAL' }, { status: 'PENDING_APPROVAL' }, { status: 'PENDING_FINANCE' }, { status: 'RELEASED' }, { status: 'RETURNED' }];
-  assert.deepStrictEqual(R.stageCounts(rows).map((s) => s.count), [2, 0, 1, 0]);
+  assert.deepStrictEqual(R.stageCounts(rows).map((s) => s.count), [0, 2, 0, 1, 0]);
   const roles = { AM: 'Account Manager', GM: 'General Manager' };
   const r = { status: 'PENDING_APPROVAL', approver_id: 7, approver_name: 'Juan', approver_role: 'AM' };
   assert.strictEqual(R.whereIs(r, roles, 1), 'First-level approval: Juan (Account Manager)');
@@ -153,9 +158,13 @@ test('request types and categories follow the finance list', () => {
   assert.deepStrictEqual(R.parseRequestForm({ ...good, category: 'Freight & Warehousing' }).errors, []);
 });
 
-test('an Account Manager approval also goes through a General Manager', () => {
-  assert.strictEqual(R.afterFirstLevel('AM'), 'PENDING_GM');
-  assert.strictEqual(R.afterFirstLevel('GM'), 'PENDING_FINANCE');
+test('every Account Manager approval goes through a General Manager, whatever the amount', () => {
+  assert.strictEqual(R.GM_ONLY_FROM_LIMIT, false);
+  assert.strictEqual(R.afterFirstLevel('AM', 5000000), 'PENDING_GM');
+  assert.strictEqual(R.afterFirstLevel('AM', 4999999), 'PENDING_GM');
+  assert.strictEqual(R.afterFirstLevel('AM', 100), 'PENDING_GM');
+  assert.ok(R.routeText({ approver_role: 'AM', total: 1000 }).includes('General Manager, Finance'));
+  assert.strictEqual(R.afterFirstLevel('GM', 9000000), 'PENDING_FINANCE');
   const r = { status: 'PENDING_GM', approver_id: 7, requester_id: 1 };
   assert.deepStrictEqual(R.actionsFor({ id: 4, role: 'GM' }, r), ['approve', 'return']);
   assert.deepStrictEqual(R.actionsFor({ id: 7, role: 'AM' }, r), []);       // the AM already approved
@@ -176,13 +185,14 @@ test('the bell counts what needs the person: approvals, liquidating, releasing, 
   assert.ok(!R.needsMyAction({ id: 8, role: 'AM' }, r('PENDING_APPROVAL')));            // chosen approver only
   assert.ok(R.needsMyAction({ id: 4, role: 'GM' }, r('PENDING_GM')));
   assert.ok(R.needsMyAction({ id: 9, role: 'FIN' }, r('PENDING_FINANCE')));
-  assert.ok(R.needsMyAction({ id: 9, role: 'FIN' }, r('RELEASED')));                    // liquidate
+  assert.ok(R.needsMyAction({ id: 9, role: 'FIN' }, r('PENDING_LIQ_REVIEW')));          // confirm the liquidation
+  assert.ok(R.needsMyAction({ id: 1, role: 'AE' }, r('RELEASED')));                     // the requester (default liquidator) submits it
   assert.ok(!R.needsMyAction({ id: 9, role: 'FIN' }, r('LIQUIDATED')));                 // done: leaves the bell
   assert.ok(R.needsMyAction({ id: 5, role: 'ADMIN' }, r('PENDING_RELEASE')));
   assert.ok(R.needsMyAction({ id: 1, role: 'AE' }, r('RETURNED')));                     // the requester must edit it
   assert.ok(!R.needsMyAction({ id: 2, role: 'AE' }, r('RETURNED')));                    // someone else's returned request
   assert.ok(!R.needsMyAction({ id: 1, role: 'AE' }, r('PENDING_FINANCE')));             // just waiting: shows as an update, not a task
-  assert.strictEqual(R.todoText('RELEASED'), 'Budget released: ready to liquidate');
+  assert.strictEqual(R.todoText('RELEASED'), 'Submit the liquidation: amount spent and receipts');
 });
 
 test('AG groups: the second approval is only for a General Manager of the requester\'s group', () => {
@@ -223,4 +233,39 @@ test('settling requests still count as released and are still open', () => {
   assert.strictEqual(R.cardRows('admin', [{ status: 'PENDING_TOPUP' }]).rows.length, 1);        // ...and the Admin counter
   assert.strictEqual(R.statusClass('LIQUIDATED'), 'ok');
   assert.strictEqual(R.statusClass('PENDING_RETURN'), 'hot');
+});
+
+test('new roles: Logistics and Purchasing follow the AE route, Project Supervisor and Base Leader go to an AE first', () => {
+  ['LOG', 'PUR', 'PS', 'BL'].forEach((role) => { assert.ok(R.AE_LIKE_ROLES.includes(role)); assert.ok(R.REQUESTER_ROLES.includes(role)); });
+  assert.strictEqual(R.firstStatus('AE'), 'PENDING_APPROVAL');
+  assert.strictEqual(R.firstStatus('LOG'), 'PENDING_APPROVAL');
+  assert.strictEqual(R.firstStatus('PUR'), 'PENDING_APPROVAL');
+  assert.strictEqual(R.firstStatus('PS'), 'PENDING_AE');
+  assert.strictEqual(R.firstStatus('BL'), 'PENDING_AE');
+  const r = { status: 'PENDING_AE', requester_id: 6, approver_id: 2, ae_reviewer_id: 1 };
+  assert.deepStrictEqual(R.actionsFor({ id: 1, role: 'AE' }, r), ['approve', 'return']);
+  assert.deepStrictEqual(R.actionsFor({ id: 8, role: 'AE' }, r), []);         // only the AE who was picked
+  assert.deepStrictEqual(R.actionsFor({ id: 2, role: 'AM' }, r), []);         // the AM waits for the AE
+  assert.ok(R.canView({ id: 1, role: 'AE' }, r));
+  assert.ok(R.PENDING.includes('PENDING_AE'));
+  assert.strictEqual(R.routeText({ ae_reviewer_id: 1, approver_role: 'AM', total: '60000.00' }), 'Account Executive, Account Manager, General Manager, Finance, Admin');
+});
+
+test('₱50,000 limit counts released budgets that are not liquidated yet', () => {
+  const rows = [
+    { requester_id: 1, status: 'RELEASED', total: '30000.00' },
+    { requester_id: 1, status: 'PENDING_LIQ_REVIEW', total: '20000.00' },
+    { requester_id: 1, status: 'LIQUIDATED', total: '90000.00' },
+    { requester_id: 1, status: 'PENDING_FINANCE', total: '90000.00' },
+    { requester_id: 2, status: 'RELEASED', total: '90000.00' },
+  ];
+  assert.strictEqual(R.outstandingCents(rows, 1), 5000000);
+  assert.ok(R.overLimit(5000000));
+  assert.ok(!R.overLimit(4999999));
+});
+
+test('reimbursement: the Admin pays the difference when spending went over', () => {
+  assert.strictEqual(R.settleStatus(-100), 'PENDING_TOPUP');
+  assert.deepStrictEqual(R.actionsFor({ id: 5, role: 'ADMIN' }, { status: 'PENDING_TOPUP', requester_id: 1, approver_id: 2 }), ['topup']);
+  assert.strictEqual(R.STATUS.PENDING_TOPUP, 'Pending reimbursement');
 });

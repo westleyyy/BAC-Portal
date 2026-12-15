@@ -2,7 +2,7 @@
 <%- include('partials/topbar') %>
 <main class="page">
   <h1>Users</h1>
-  <p class="muted">Approve new accounts and set each person's role. New accounts start as Account Executive. Give the Admin role to the person who releases budgets. Set the AG No. of every Account Executive, Account Manager and General Manager. People only work inside their own group: an Account Executive or Account Manager can only send a request to an Account Manager or General Manager with the same AG No., sees only the JO numbers of that group, and a General Manager only gives the second approval for their own group. Finance and Admin work across all groups.</p>
+  <p class="muted">Approve new accounts and set each person's role. New accounts start as Account Executive. Give the Admin role to the person who releases budgets. Set the AG No. of every Account Executive, Logistics, Purchasing, Project Supervisor, Base Leader, Account Manager and General Manager. Logistics, Purchasing, Project Supervisor and Base Leader use the same screens as an Account Executive; Project Supervisor and Base Leader requests are reviewed by an Account Executive of their group first. People only work inside their own group: an Account Executive or Account Manager can only send a request to an Account Manager or General Manager with the same AG No., sees only the JO numbers of that group, and a General Manager only gives the second approval for their own group. Finance and Admin work across all groups.</p>
   <%- include('partials/messages') %>
   <div class="tw">
     <table>
@@ -34,7 +34,7 @@
             <form method="post" action="/admin/users/<%= u.id %>/ag" class="inline">
               <input type="hidden" name="_csrf" value="<%= csrfToken %>">
               <select name="ag_no" aria-label="AG No. for <%= u.username %>">
-                <option value="" <%= u.ag_no ? '' : 'selected' %>><%= ['AE','AM','GM'].includes(u.role) ? 'Not set' : 'None' %></option>
+                <option value="" <%= u.ag_no ? '' : 'selected' %>><%= ['AE','LOG','PUR','PS','BL','AM','GM'].includes(u.role) ? 'Not set' : 'None' %></option>
                 <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>" <%= u.ag_no === g ? 'selected' : '' %>>AG <%= g %></option><% }) %>
               </select>
               <button class="btn outline small" type="submit">Save</button>

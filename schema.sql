@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   email             VARCHAR(254) NOT NULL,                 -- Gmail address as typed (lowercase)
   email_canonical   VARCHAR(254) NOT NULL,                 -- dots and +tags removed: blocks duplicate Gmails
   password_hash     VARCHAR(100) NOT NULL,                 -- bcrypt hash, never the password
-  role              ENUM('AE','AM','GM','FIN','ADMIN','WEBADMIN') NOT NULL DEFAULT 'AE',
+  role              ENUM('AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN','WEBADMIN') NOT NULL DEFAULT 'AE',
   email_verified    TINYINT(1)   NOT NULL DEFAULT 0,
   approved          TINYINT(1)   NOT NULL DEFAULT 1,
   frozen            TINYINT(1)   NOT NULL DEFAULT 0,       -- 1 = cannot log in; set by the Web Admin
@@ -37,12 +37,16 @@ CREATE TABLE IF NOT EXISTS requests (
   ref_seq         SMALLINT UNSIGNED NULL,                  -- running number under the JO No.
   ref_no          VARCHAR(40)  NULL,                       -- JB 3000-01
   requester_id    INT UNSIGNED NOT NULL,
-  approver_id     INT UNSIGNED NOT NULL,                  -- first-level approver (Account Manager or GM)
+  approver_id     INT UNSIGNED NOT NULL,                  -- first-level approver (Account Manager or General Manager)
+  ae_reviewer_id  INT UNSIGNED NULL,                      -- Account Executive who reviews Project Supervisor / Base Leader requests first
+  liquidator_id   INT UNSIGNED NULL,                      -- person who submits the liquidation (NULL = the requester)
   purpose         VARCHAR(1000) NOT NULL,
   total           DECIMAL(14,2) NOT NULL,
-  status          ENUM('PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL',
+  status          ENUM('PENDING_AE','PENDING_APPROVAL','PENDING_GM','PENDING_FINANCE','PENDING_RELEASE','RELEASED','PENDING_LIQ_REVIEW','LIQUIDATED','PENDING_TOPUP','PENDING_RECEIPT','PENDING_RETURN','PENDING_CONFIRM','RETURNED') NOT NULL DEFAULT 'PENDING_APPROVAL',
   return_remarks  VARCHAR(500) NULL,
-  liquidated_amount DECIMAL(14,2) NULL,                    -- entered by Finance when liquidating
+  liq_submitted_amount DECIMAL(14,2) NULL,                 -- amount spent, submitted by the liquidator with the receipts
+  liq_submitted_at TIMESTAMP NULL,
+  liquidated_amount DECIMAL(14,2) NULL,                    -- confirmed by Finance when liquidating
   balance         DECIMAL(14,2) NULL,                      -- released budget - liquidated amount (negative = overspent)
   created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -50,8 +54,12 @@ CREATE TABLE IF NOT EXISTS requests (
   UNIQUE KEY uq_requests_ref (jo_no, ref_seq),
   KEY idx_requests_requester (requester_id),
   KEY idx_requests_approver (approver_id),
+  KEY idx_requests_ae_reviewer (ae_reviewer_id),
+  KEY idx_requests_liquidator (liquidator_id),
   CONSTRAINT fk_requests_requester FOREIGN KEY (requester_id) REFERENCES users (id),
-  CONSTRAINT fk_requests_approver  FOREIGN KEY (approver_id)  REFERENCES users (id)
+  CONSTRAINT fk_requests_approver  FOREIGN KEY (approver_id)  REFERENCES users (id),
+  CONSTRAINT fk_requests_ae_reviewer FOREIGN KEY (ae_reviewer_id) REFERENCES users (id),
+  CONSTRAINT fk_requests_liquidator  FOREIGN KEY (liquidator_id)  REFERENCES users (id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS request_items (
@@ -120,11 +128,28 @@ CREATE TABLE IF NOT EXISTS notifications (
   CONSTRAINT fk_notif_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- JO No. renames
+-- ---------- JO No. changes made by the Web Admin ----------
 CREATE TABLE IF NOT EXISTS jo_history (
-    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    old_jo VARCHAR(30) NOT NULL,
-    new_jo VARCHAR(30) NOT NULL,
-    actor_id INT UNSIGNED NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-  ) ENGINE=InnoDB;
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  old_jo      VARCHAR(30)  NOT NULL,
+  new_jo      VARCHAR(30)  NOT NULL,
+  actor_id    INT UNSIGNED NOT NULL,
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_jo_history_actor (actor_id),
+  CONSTRAINT fk_jo_history_actor FOREIGN KEY (actor_id) REFERENCES users (id)
+) ENGINE=InnoDB;
+
+-- ---------- Liquidation receipts uploaded by the assigned liquidator ----------
+CREATE TABLE IF NOT EXISTS liquidation_receipts (
+  id             INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  request_id     INT UNSIGNED NOT NULL,
+  stored_name    VARCHAR(64)  NOT NULL,                   -- random file name in the uploads folder
+  original_name  VARCHAR(100) NOT NULL,
+  size_bytes     INT UNSIGNED NOT NULL DEFAULT 0,
+  uploaded_by    INT UNSIGNED NOT NULL,
+  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_receipts_request (request_id),
+  KEY idx_receipts_file (stored_name),
+  CONSTRAINT fk_receipts_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE,
+  CONSTRAINT fk_receipts_user    FOREIGN KEY (uploaded_by) REFERENCES users (id)
+) ENGINE=InnoDB;
