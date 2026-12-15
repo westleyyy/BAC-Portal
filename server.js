@@ -44,6 +44,7 @@ app.use(csrf);
 
 app.get('/', (req, res) => res.redirect(req.session.userId ? '/dashboard' : '/login'));
 app.use('/', require('./routes/auth'));
+app.use('/profile', require('./routes/profile'));
 app.use('/', require('./routes/requests'));
 app.use('/admin', require('./routes/admin'));
 

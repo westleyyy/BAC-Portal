@@ -190,3 +190,40 @@ tr[data-href]{cursor:pointer}tr[data-href]:hover{background:rgba(66,48,145,.07)}
   .login-brand p{font-size:15px}
   .login-plate{padding:14px 18px}.login-plate img{width:200px}
 }
+
+/* ---- Larger Back to Dashboard link & wide thick arrow ---- */
+main.page > p.muted > a[href="/dashboard"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0; /* Itatago ang maliit na Unicode arrow */
+  font-weight: 700;
+  color: var(--pt);
+  text-decoration: none;
+  padding: 8px 16px;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--card);
+  transition: border-color 0.2s ease, transform 0.15s ease;
+}
+
+main.page > p.muted > a[href="/dashboard"]::before {
+  content: "";
+  display: inline-block;
+  width: 20px;  /* Haba / width ng arrow */
+  height: 20px; /* Taas / kapal ng arrow */
+  background-color: currentColor; /* Awtomatikong sumusunod sa light/dark mode (--pt) */
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 20' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='34' y1='10' x2='4' y2='10'/%3E%3Cpolyline points='12 3 4 10 12 17'/%3E%3C/svg%3E") no-repeat center / contain;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 20' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='34' y1='10' x2='4' y2='10'/%3E%3Cpolyline points='12 3 4 10 12 17'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+main.page > p.muted > a[href="/dashboard"]::after {
+  content: "Back to dashboard";
+  font-size: 16px;
+  line-height: 1;
+}
+
+main.page > p.muted > a[href="/dashboard"]:hover {
+  border-color: var(--m);
+  transform: translateX(-3px);
+}

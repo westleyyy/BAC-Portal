@@ -1,0 +1,45 @@
+<%- include('partials/head', { title: 'Profile Settings' }) %>
+<%- include('partials/topbar') %>
+<main class="page narrow">
+  <h1>Profile Settings</h1>
+  <p class="muted">Manage your account information and password.</p>
+  <%- include('partials/messages') %>
+
+  <section class="card">
+    <h2>Profile information</h2>
+    <form method="post" action="/profile/update-name">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label for="email">Email</label>
+      <input id="email" type="email" value="<%= user.email %>" readonly class="readonly">
+
+      <label for="role">Role</label>
+      <input id="role" type="text" value="<%= user.role %>" readonly class="readonly">
+
+      <label for="ag-no">AG No.</label>
+      <input id="ag-no" type="text" value="<%= user.ag_no || '' %>" readonly class="readonly">
+
+      <label for="full-name">Full Name</label>
+      <input id="full-name" name="full_name" type="text" value="<%= user.full_name %>" minlength="2" maxlength="80" required>
+
+      <button type="submit" class="btn narrow-btn">Save</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Change Password</h2>
+    <form method="post" action="/profile/change-password">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label for="current-password">Current Password</label>
+      <input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+
+      <label for="new-password">New Password</label>
+      <input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+
+      <label for="confirm-password">Confirm New Password</label>
+      <input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+
+      <button type="submit" class="btn narrow-btn">Change Password</button>
+    </form>
+  </section>
+</main>
+<%- include('partials/foot') %>
