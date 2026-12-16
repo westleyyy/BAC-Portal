@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const pool = require('../config/db');
 const { sendOtpEmail, sendDeviceOtpEmail, sendResetEmail, sendNotice } = require('../lib/mailer');
+const { invalidateUserSessions } = require('../lib/session-invalidation');
 const v = require('../lib/validators');
 const otp = require('../lib/otp');
 const { wrap, regenerate } = require('../middleware/security');
@@ -508,15 +509,38 @@ router.post('/reset-password', authLimiter, wrap(async (req, res) => {
     return fail(BAD);
   }
   const hash = await bcrypt.hash(password, 12);
-  // single use: only one request can match and clear the stored code
-  const [r] = await pool.query(
-    'UPDATE users SET password_hash = ?, otp_hash = NULL, otp_expires_at = NULL, otp_attempts = 0, otp_send_count = 0, failed_logins = 0, locked_until = NULL WHERE id = ? AND otp_hash = ?',
-    [hash, user.id, user.otp_hash]);
-  if (r.affectedRows !== 1) return fail(BAD);
+  const signOutOtherDevices = req.body.sign_out_other_devices === '1';
+  const connection = await pool.getConnection();
+  let updated = false;
+  try {
+    await connection.beginTransaction();
+    // Single use: only one request can match and clear the stored code.
+    const [result] = await connection.query(
+      'UPDATE users SET password_hash = ?, otp_hash = NULL, otp_expires_at = NULL, otp_attempts = 0, otp_send_count = 0, failed_logins = 0, locked_until = NULL WHERE id = ? AND otp_hash = ?',
+      [hash, user.id, user.otp_hash]);
+    if (result.affectedRows === 1) {
+      if (signOutOtherDevices) {
+        await connection.query('DELETE FROM trusted_devices WHERE user_id = ?', [user.id]);
+        await invalidateUserSessions(user.id, null, connection);
+      }
+      await connection.commit();
+      updated = true;
+    } else {
+      await connection.rollback();
+    }
+  } catch (err) {
+    try { await connection.rollback(); } catch (_) { /* ignore rollback errors */ }
+    throw err;
+  } finally {
+    connection.release();
+  }
+  if (!updated) return fail(BAD);
 
   await regenerate(req);
   sendNotice(user.email, 'Your portal password was changed', ['Your Brand Ambassadors portal password was just changed.', 'If this was not you, contact the Web Admin right away.']).catch(logMailError('Could not send password-changed notice'));
-  req.flash('success', 'Password changed. Log in with your new password.');
+  req.flash('success', signOutOtherDevices
+    ? 'Password changed. All devices have been signed out. Log in with your new password.'
+    : 'Password changed. Log in with your new password.');
   res.redirect('/login');
 }));
 

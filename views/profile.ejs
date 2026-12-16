@@ -22,7 +22,7 @@
 
   <section class="card">
     <h2>Change Password</h2>
-    <form method="post" action="/profile/change-password">
+    <form method="post" action="/profile/change-password" data-password-change-form>
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <label for="current-password">Current Password</label>
       <input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
@@ -33,8 +33,21 @@
       <label for="confirm-password">Confirm New Password</label>
       <input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
 
-      <button type="submit" class="btn narrow-btn">Change Password</button>
+      <button type="submit" class="btn narrow-btn" data-password-change-submit>Change Password</button>
+      <dialog class="password-dialog" data-password-dialog aria-labelledby="profile-password-dialog-title">
+        <h2 id="profile-password-dialog-title">Change password?</h2>
+        <p>Choose whether to sign out of your other devices.</p>
+        <label class="chk" for="sign-out-other-devices">
+          <input id="sign-out-other-devices" name="sign_out_other_devices" type="checkbox" value="1" checked>
+          Sign out of all other devices (requires OTP verification on next login)
+        </label>
+        <div class="password-dialog-actions">
+          <button type="button" class="btn outline" data-dialog-cancel>Cancel</button>
+          <button type="submit" class="btn" data-dialog-confirm>Change Password</button>
+        </div>
+      </dialog>
     </form>
   </section>
 </main>
+<script src="/js/password-change.js"></script>
 <%- include('partials/foot') %>

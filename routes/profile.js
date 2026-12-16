@@ -1,7 +1,9 @@
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
 const v = require('../lib/validators');
+const { invalidateUserSessions } = require('../lib/session-invalidation');
 const { wrap, requireLogin } = require('../middleware/security');
 
 const router = express.Router();
@@ -40,8 +42,38 @@ router.post('/change-password', wrap(async (req, res) => {
   }
 
   const hash = await bcrypt.hash(newPassword, 12);
-  await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, req.session.userId]);
-  req.flash('success', 'Password changed.');
+  const signOutOtherDevices = req.body.sign_out_other_devices === '1';
+  const token = req.cookies && req.cookies.bac_device_token;
+  const tokenHash = typeof token === 'string'
+    ? crypto.createHash('sha256').update(token).digest('hex')
+    : null;
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, req.session.userId]);
+    if (signOutOtherDevices) {
+      if (tokenHash) {
+        await connection.query(
+          'DELETE FROM trusted_devices WHERE user_id = ? AND token_hash <> ?',
+          [req.session.userId, tokenHash]);
+      } else {
+        await connection.query('DELETE FROM trusted_devices WHERE user_id = ?', [req.session.userId]);
+      }
+      await invalidateUserSessions(req.session.userId, req.sessionID, connection);
+    }
+    await connection.commit();
+  } catch (err) {
+    try { await connection.rollback(); } catch (_) { /* ignore rollback errors */ }
+    throw err;
+  } finally {
+    connection.release();
+  }
+
+  if (signOutOtherDevices) {
+    req.flash('success', 'Password updated. All other devices have been signed out and will require OTP verification on next login.');
+  } else {
+    req.flash('success', 'Password updated. Other signed-in devices remain active.');
+  }
   res.redirect('/profile');
 }));
 

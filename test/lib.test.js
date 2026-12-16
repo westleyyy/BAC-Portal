@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const v = require('../lib/validators');
 const otp = require('../lib/otp');
+const { invalidateUserSessions } = require('../lib/session-invalidation');
 
 test('gmail validation', () => {
   assert.ok(v.isValidGmail('juan.cruz@gmail.com'));
@@ -42,4 +43,19 @@ test('otp hash is keyed, user-bound and comparable', () => {
 test('otp settings and masking', () => {
   assert.strictEqual(otp.OTP_TTL_MS, 300000);
   assert.strictEqual(otp.maskEmail('juancruz@gmail.com'), 'ju******@gmail.com');
+});
+test('session invalidation can preserve the current session', async () => {
+  let query;
+  const db = { query: async (...args) => { query = args; } };
+  await invalidateUserSessions(12, 'current-session', db);
+  assert.match(query[0], /JSON_EXTRACT\(data, '\$\.userId'\)/);
+  assert.match(query[0], /session_id <> \?/);
+  assert.deepStrictEqual(query[1], ['12', 'current-session']);
+});
+test('session invalidation can remove every session for a user', async () => {
+  let query;
+  const db = { query: async (...args) => { query = args; } };
+  await invalidateUserSessions(12, null, db);
+  assert.doesNotMatch(query[0], /session_id <> \?/);
+  assert.deepStrictEqual(query[1], ['12']);
 });
