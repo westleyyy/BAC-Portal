@@ -52,8 +52,10 @@ test('JO numbers, AG groups and reference numbers', () => {
   assert.strictEqual(R.normalizeJo(' JB-4100 '), '4100');
   assert.strictEqual(R.normalizeJo('JO 3000'), null);
   assert.strictEqual(R.normalizeJo(''), null);
-  assert.strictEqual(R.makeRef('3000', 1), 'JV 3000-01');      // the reference number keeps JB
-  assert.strictEqual(R.makeRef('3000', 12), 'JV 3000-12');
+  assert.strictEqual(R.makeRef('2026', 1), 'JV20260001');      // year + running number for that year
+  assert.strictEqual(R.makeRef('2026', 12), 'JV20260012');
+  assert.strictEqual(R.makeRef('2027', 1), 'JV20270001');
+  assert.strictEqual(R.refYear(new Date('2026-12-31T16:30:00Z')), '2027');    // 00:30 on 1 Jan in Manila
   assert.strictEqual(R.refNo({ id: 4, ref_no: 'JB 3000-02' }), 'JB 3000-02');
   assert.strictEqual(R.refNo({ id: 4, ref_no: null }), 'JV-004');
 });
@@ -321,7 +323,7 @@ test('JO No. accepts hyphens between numbers', () => {
   assert.strictEqual(R.normalizeJo('2026--3001'), null);
   assert.strictEqual(R.normalizeJo('2026-'), null);
   assert.strictEqual(R.normalizeJo('20A6-3001'), null);
-  assert.strictEqual(R.makeRef('2026-3001', 1), 'JV 2026-3001-01');
+  assert.strictEqual(R.refNo({ id: 9, ref_no: 'JV 2026-3001-01' }), 'JV 2026-3001-01');   // older JV Nos. are kept as they are
 });
 
 test('liquidation days count Philippine calendar days from request to Finance confirmation', () => {

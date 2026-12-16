@@ -49,15 +49,14 @@ async function txRetry(fn) {
     }
   }
 }
-// Next JV No. under a JO No.: JV 3000-01, JV 3000-02, ... JV Nos. never change once given (not even when the JO No. is
-// renamed), so skip any number that an earlier request already has.
-async function nextRef(c, jo) {
-  const [[row]] = await c.query('SELECT COALESCE(MAX(ref_seq), 0) + 1 AS n FROM requests WHERE jo_no = ? FOR UPDATE', [jo]);
-  for (let seq = row.n; ; seq++) {
-    const ref = R.makeRef(jo, seq);
-    const [[taken]] = await c.query('SELECT COUNT(*) AS n FROM requests WHERE ref_no = ?', [ref]);
-    if (!taken.n) return { seq, ref };
-  }
+// Next JV No.: the year plus a running number for that year (JV20260001, JV20260002, ...), across all requests.
+// It is locked inside the transaction so two requests made at the same moment never get the same number.
+// JV Nos. never change once given. Older requests keep their old JV No. (for example JV 3000-01).
+async function nextRef(c) {
+  const year = R.refYear();
+  const [[last]] = await c.query(
+    "SELECT ref_no FROM requests WHERE ref_no REGEXP ? ORDER BY LENGTH(ref_no) DESC, ref_no DESC LIMIT 1 FOR UPDATE", [`^JV${year}[0-9]{4,}$`]);
+  return R.makeRef(year, last ? Number(last.ref_no.slice(2 + year.length)) + 1 : 1);
 }
 
 // ---------- Notices: an in-portal notification (the bell) and an e-mail. Never block or fail the request. ----------
@@ -270,9 +269,9 @@ router.post('/requests', requireLogin, asRequester, up.receive('/requests/new'),
   let saved;
   try {
     saved = await txRetry(async (c) => {
-      const { seq, ref } = await nextRef(c, project.jo_no);
-      const [r] = await c.query('INSERT INTO requests (request_type, jo_no, project_name, ref_seq, ref_no, requester_id, approver_id, liquidator_id, activity_date, purpose, total, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [p.type, project.jo_no, project.project_name, seq, ref, req.user.id, approver ? approver.id : null, req.user.id, p.activityDate, p.purpose, R.toDecimal(p.totalCents), R.firstStatus(req.user.role)]);
+      const ref = await nextRef(c);
+      const [r] = await c.query('INSERT INTO requests (request_type, jo_no, project_name, ref_no, requester_id, approver_id, liquidator_id, activity_date, purpose, total, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [p.type, project.jo_no, project.project_name, ref, req.user.id, approver ? approver.id : null, req.user.id, p.activityDate, p.purpose, R.toDecimal(p.totalCents), R.firstStatus(req.user.role)]);
       await c.query(INSERT_ITEMS, [itemValues(r.insertId, p.items)]);
       if (newAtts.length) await c.query(INSERT_ATTACHMENTS, [newAtts.map((a) => [r.insertId, a.file, a.original, a.size])]);
       await addHistory(c, r.insertId, req.user.id, 'SUBMITTED');
@@ -346,11 +345,11 @@ router.post('/requests/:id/resubmit', requireLogin, asRequester,
     let ref = R.refNo(r);
     try {
       await txRetry(async (c) => {
-        // Same JO No.: keep the reference. A different JO No.: take the next number under the new one.
+        // The JV No. stays the same when a request is resubmitted, even with another JO No.
         let seqCols = '', seqVals = [];
-        if (project.jo_no !== r.jo_no || !r.ref_no) {
-          const n = await nextRef(c, project.jo_no);
-          ref = n.ref; seqCols = ', ref_seq = ?, ref_no = ?'; seqVals = [n.seq, n.ref];
+        if (!r.ref_no) {
+          ref = await nextRef(c);
+          seqCols = ', ref_no = ?'; seqVals = [ref];
         }
         const [u] = await c.query(
           `UPDATE requests SET request_type = ?, jo_no = ?, project_name = ?${seqCols}, approver_id = ?, ae_reviewer_id = NULL, liquidator_id = requester_id, activity_date = ?, purpose = ?, total = ?, status = ?, return_remarks = NULL WHERE id = ? AND requester_id = ? AND status = 'RETURNED'`,

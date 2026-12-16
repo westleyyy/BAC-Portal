@@ -92,7 +92,7 @@ async function requesterLiquidation(hasCol) {
       const jo = R.normalizeJo(r.jo_no);
       if (!jo) continue;
       seq[jo] = (seq[jo] || 0) + 1;
-      await pool.query('UPDATE requests SET jo_no = ?, ref_seq = ?, ref_no = ? WHERE id = ?', [jo, seq[jo], R.makeRef(jo, seq[jo]), r.id]);
+      await pool.query('UPDATE requests SET jo_no = ?, ref_seq = ?, ref_no = ? WHERE id = ?', [jo, seq[jo], `JV ${jo}-${String(seq[jo]).padStart(2, '0')}`, r.id]);
       n++;
     }
     console.log(`Added reference numbers. ${n} existing request(s) now have a JB reference.`);
@@ -111,6 +111,9 @@ async function requesterLiquidation(hasCol) {
   if (jb.length || rq.affectedRows) console.log(`JO numbers are now numbers only (${jb.length} project(s), ${rq.affectedRows} request(s) updated).`);
   const [[uq]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'requests' AND index_name = 'uq_requests_ref'");
   if (uq.n === 0) await pool.query('ALTER TABLE requests ADD UNIQUE KEY uq_requests_ref (jo_no, ref_seq)');
+  // No two requests may share a JV No. (JV20260001 ...): the database refuses a duplicate, and the app then takes the next number.
+  const [[uqNo]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'requests' AND index_name = 'uq_requests_ref_no'");
+  if (uqNo.n === 0) await pool.query('ALTER TABLE requests ADD UNIQUE KEY uq_requests_ref_no (ref_no)');
   await pool.query(`CREATE TABLE IF NOT EXISTS projects (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     jo_no VARCHAR(30) NOT NULL,

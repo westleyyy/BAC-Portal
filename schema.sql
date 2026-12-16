@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS requests (
   jo_no           VARCHAR(30)  NOT NULL DEFAULT '',        -- the number only, e.g. 3000
   project_name    VARCHAR(150) NOT NULL DEFAULT '',        -- copied from projects when the request is saved
   ref_seq         SMALLINT UNSIGNED NULL,                  -- running number under the JO No.
-  ref_no          VARCHAR(40)  NULL,                       -- JB 3000-01
+  ref_no          VARCHAR(40)  NULL,                       -- JV No.: JV20260001 (year + running number)
   requester_id    INT UNSIGNED NOT NULL,
   approver_id     INT UNSIGNED NULL,                      -- first-level approver (Account Manager); NULL for Account Manager and General Manager requests
   ae_reviewer_id  INT UNSIGNED NULL,                      -- older requests only: Account Executive who reviewed a Project Supervisor / Base Leader request
@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS requests (
   KEY idx_requests_status (status),
   KEY idx_requests_aging (status, aging_from),
   UNIQUE KEY uq_requests_ref (jo_no, ref_seq),
+  UNIQUE KEY uq_requests_ref_no (ref_no),
   KEY idx_requests_requester (requester_id),
   KEY idx_requests_approver (approver_id),
   KEY idx_requests_ae_reviewer (ae_reviewer_id),
