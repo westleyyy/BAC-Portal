@@ -4,25 +4,46 @@
   <div class="page-head">
     <div>
       <h1>Requests</h1>
-      <p class="muted" id="shown-count"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %> shown<%= q ? ' for "' + q + '"' : '' %>.</p>
+      <p class="muted" id="shown-count"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %> shown<%= q ? ' for "' + q + '"' : '' %><%= active ? ' (' + active + ' filter' + (active === 1 ? '' : 's') + ' on)' : '' %>.</p>
     </div>
     <% if (canCreate) { %><a class="btn narrow-btn" href="/requests/new">+ New request</a><% } %>
   </div>
   <%- include('partials/messages') %>
 
-  <% if (canCreate) { %>
+  <% if (showTabs) { %>
   <nav class="subtabs" aria-label="Request lists">
-    <a href="/requests<%= q ? '?q=' + encodeURIComponent(q) : '' %>" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requests</a>
-    <a href="/requests?tab=mine<%= q ? '&q=' + encodeURIComponent(q) : '' %>" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>My requests</a>
+    <a href="/requests<%= keep ? '?' + keep : '' %>" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requests</a>
+    <a href="/requests?tab=mine<%= keep ? '&' + keep : '' %>" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>My requests</a>
   </nav>
   <% } %>
 
-  <form class="search" method="get" action="/requests" role="search">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <% if (tab === 'mine') { %><input type="hidden" name="tab" value="mine"><% } %>
-    <label for="q" class="sr">Search by JO No. or project name</label>
-    <input type="search" name="q" id="q" value="<%= q %>" placeholder="Search JO No. or project name" autocomplete="off" maxlength="100">
-    <button type="submit" class="btn small">Search</button>
+  <form class="search-wrap" method="get" action="/requests" role="search">
+    <div class="search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <% if (tab === 'mine') { %><input type="hidden" name="tab" value="mine"><% } %>
+      <label for="q" class="sr">Search by JO No. or project name</label>
+      <input type="search" name="q" id="q" value="<%= q %>" placeholder="Search JO No. or project name" autocomplete="off" maxlength="100">
+      <button type="button" class="adv-toggle" data-adv-toggle aria-controls="adv-filter" aria-expanded="<%= active ? 'true' : 'false' %>">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
+        Advanced filter<% if (active) { %> <span class="badge inline"><%= active %></span><% } %>
+      </button>
+      <button type="submit" class="btn small">Search</button>
+    </div>
+    <div class="adv-filter" id="adv-filter" <%- active ? '' : 'hidden' %>>
+      <div><label for="f-jo">JO No.</label><input id="f-jo" name="jo" value="<%= f.jo %>" maxlength="30" autocomplete="off"></div>
+      <div><label for="f-status">Status</label>
+        <select id="f-status" name="status"><option value="">Any status</option>
+          <% Object.keys(STATUS).forEach(function (k) { %><option value="<%= k %>" <%= f.status === k ? 'selected' : '' %>><%= STATUS[k] %></option><% }) %>
+        </select></div>
+      <div><label for="f-type">Type of Request</label>
+        <select id="f-type" name="type"><option value="">Any type</option>
+          <% TYPES.forEach(function (t) { %><option value="<%= t %>" <%= f.type === t ? 'selected' : '' %>><%= t %></option><% }) %>
+        </select></div>
+      <div class="adv-actions">
+        <a class="btn small outline" href="/requests<%= tab === 'mine' ? '?tab=mine' : '' %>">Clear</a>
+        <button type="submit" class="btn small">Apply filter</button>
+      </div>
+    </div>
   </form>
 
   <section class="card" id="results">

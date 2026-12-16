@@ -1,6 +1,6 @@
 const express = require('express');
 const pool = require('../config/db');
-const { ROLES, ROLE_KEYS } = require('../lib/roles');
+const { ROLE_KEYS } = require('../lib/roles');
 const { AG_GROUPS, DONE, normalizeJo, budgetBalance } = require('../lib/requests');
 const { wrap, requireLogin, requireRole } = require('../middleware/security');
 
@@ -15,7 +15,7 @@ router.get('/users', wrap(async (req, res) => {
        ((SELECT COUNT(*) FROM requests r WHERE r.requester_id = u.id OR r.approver_id = u.id OR r.ae_reviewer_id = u.id OR r.liquidator_id = u.id)
         + (SELECT COUNT(*) FROM request_history h WHERE h.actor_id = u.id)) AS activity
      FROM users u ORDER BY u.created_at DESC`);
-  res.render('admin-users', { users, ROLES, AG_GROUPS });
+  res.render('admin-users', { users, AG_GROUPS });
 }));
 
 // AG No. (account group 3 to 6). An Account Executive only sees the projects of their group.
@@ -50,10 +50,10 @@ router.get('/projects', wrap(async (req, res) => {
 router.get('/projects/new', (req, res) => res.render('admin-project-new', { AG_GROUPS }));
 
 // Checks the form. The Web Admin picks the AG No. (it is not taken from the JO No.).
-function readProject(body, needJo) {
+function readProject(body) {
   const errors = [];
-  const jo = needJo ? normalizeJo(body.jo_no) : null;
-  if (needJo && !jo) errors.push('Enter a JO No. with numbers and hyphens only, for example 3000 or 2026-3001.');
+  const jo = normalizeJo(body.jo_no);
+  if (!jo) errors.push('Enter a JO No. with numbers and hyphens only, for example 3000 or 2026-3001.');
   const name = String(body.project_name || '').trim().replace(/\s+/g, ' ');
   if (!name || name.length > 150) errors.push('Enter a project name (150 characters max).');
   let ag = body.ag_no === '' || body.ag_no === undefined ? null : Number(body.ag_no);
@@ -70,7 +70,7 @@ function readProject(body, needJo) {
 }
 
 router.post('/projects', wrap(async (req, res) => {
-  const { errors, jo, name, ag, budget } = readProject(req.body, true);
+  const { errors, jo, name, ag, budget } = readProject(req.body);
   if (errors.length) { errors.forEach((e) => req.flash('error', e)); return res.redirect('/admin/projects/new'); }
   try {
     await pool.query('INSERT INTO projects (jo_no, project_name, ag_no, total_budget) VALUES (?, ?, ?, ?)', [jo, name, ag, budget]);
@@ -84,7 +84,7 @@ router.post('/projects', wrap(async (req, res) => {
 
 router.post('/projects/:id', wrap(async (req, res) => {
   const id = userId(req);
-  const { errors, jo, name, ag, budget } = readProject(req.body, true);
+  const { errors, jo, name, ag, budget } = readProject(req.body);
   if (!id) errors.push('Unknown project.');
   if (errors.length) { errors.forEach((e) => req.flash('error', e)); return res.redirect('/admin/projects'); }
 

@@ -1,27 +1,19 @@
 <%- include('partials/head', { title: 'Liquidation days' }) %>
 <%- include('partials/topbar') %>
 <main class="page">
-  <div class="page-head">
-    <div>
-      <h1>Liquidation days</h1>
-      <p class="muted"><%= rows.length %> liquidated request<%= rows.length === 1 ? '' : 's' %>. Average: <strong><%= avg === null ? '-' : avg + ' day' + (avg === 1 ? '' : 's') %></strong></p>
-    </div>
-  </div>
+  <h1>Liquidation</h1>
   <%- include('partials/messages') %>
+  <%- include('partials/liquidation-tabs', { active: 'days' }) %>
+  <p class="muted"><%= rows.length %> liquidated request<%= rows.length === 1 ? '' : 's' %>. Average: <strong><%= avg === null ? '-' : avg + ' day' + (avg === 1 ? '' : 's') %></strong></p>
 
   <% if (all && isRequester) { %>
-  <nav class="subtabs" aria-label="Liquidation days lists">
-    <a href="/liquidation-days" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requesters</a>
-    <a href="/liquidation-days?tab=mine" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>Mine</a>
+  <nav class="seg" aria-label="Liquidation days lists">
+    <a href="/liquidation/days" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requesters</a>
+    <a href="/liquidation/days?tab=mine" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>Mine</a>
   </nav>
   <% } %>
 
-  <% if (tab === 'mine') { var me = summary[0] || { closed: 0, closedAmount: 0 }; %>
-  <div class="stats">
-    <div class="stat"><b><%= avg === null ? '-' : avg %></b><span>Average days to liquidate</span></div>
-    <div class="stat <%= me.closed ? 'primary' : '' %>"><b><%= me.closed %></b><span>Salary reduction count</span></div>
-  </div>
-  <% } else { %>
+  <% if (tab !== 'mine') { %>
   <section class="card">
     <h2>By requester</h2>
     <% if (!summary.length) { %><p class="empty">Nothing yet.</p><% } else { %>

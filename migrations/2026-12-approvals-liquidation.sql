@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS jo_history (
   CONSTRAINT fk_jo_history_actor FOREIGN KEY (actor_id) REFERENCES users (id)
 ) ENGINE=InnoDB;
 
--- 7. JV reference numbers (same as scripts/rename-jv.js)
+-- 7. JV reference numbers (same as npm run migrate)
 UPDATE requests SET ref_no = CONCAT('JV', SUBSTRING(ref_no, 3)), updated_at = updated_at WHERE ref_no LIKE 'JB %' OR ref_no LIKE 'BR-%';
 
 DROP PROCEDURE IF EXISTS bac_add_column;

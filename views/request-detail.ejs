@@ -1,7 +1,6 @@
 <%- include('partials/head', { title: refNo(r) }) %>
-<%- include('partials/topbar') %>
+<% if (!locals.modal) { %><%- include('partials/topbar') %><% } %>
 <main class="page narrow">
-  <p class="muted"><a href="/dashboard">&larr; Back to dashboard</a></p>
   <h1><%= refNo(r) %> <span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></h1>
   <p class="muted"><%= r.request_type %><%= r.jo_no ? ' | ' + r.jo_no : '' %><%= r.project_name ? ' | ' + r.project_name : '' %></p>
   <%- include('partials/messages') %>
@@ -87,17 +86,17 @@
   <section class="card">
     <h2>Expense details</h2>
     <div class="tw">
-      <table>
-        <thead><tr><th>#</th><th>Category</th><th>Particular</th><th>Qty</th><th>Unit cost</th><th>Amount</th><th>Account</th><th>Designation</th><% if (hasPhotos) { %><th>Photo</th><% } %></tr></thead>
+      <table data-grid="Expense details <%= refNo(r) %>">
+        <thead><tr><th>#</th><th>Category</th><th>Particular</th><th class="num">Qty</th><th class="num">Unit cost</th><th class="num">Amount</th><th>Account</th><th>Designation</th><% if (hasPhotos) { %><th>Photo</th><% } %></tr></thead>
         <tbody>
         <% items.forEach(function (i) { %>
           <tr>
             <td><%= i.line_no %></td>
             <td><%= i.category %></td>
             <td><%= i.particular %></td>
-            <td><%= i.quantity %></td>
-            <td class="amt"><%= money(i.unit_cost) %></td>
-            <td class="amt"><%= money(i.line_total) %></td>
+            <td class="num"><%= i.quantity %></td>
+            <td class="num"><%= money(i.unit_cost) %></td>
+            <td class="num"><%= money(i.line_total) %></td>
             <td><%= i.account_name || '-' %><% if (i.account_no) { %><small class="muted"><%= i.account_no %></small><% } %></td>
             <td><%= i.designation || '-' %></td>
             <% if (hasPhotos) { %><td><% if (i.photo_file) { %><a href="/files/<%= i.photo_file %>" target="_blank" rel="noopener"><img class="thumb" src="/files/<%= i.photo_file %>" alt="Payment photo for item <%= i.line_no %>" loading="lazy"></a><% } else { %>-<% } %></td><% } %>
@@ -238,4 +237,5 @@
   </section>
 </main>
 <script src="/js/liquidate.js"></script>
+<script src="/js/grid.js"></script>
 <%- include('partials/foot') %>

@@ -14,7 +14,7 @@
         <td class="num"><%= money(r.total) %></td>
         <td><%= r.released_at ? fmtDate(r.released_at) : '-' %></td>
         <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
-        <td><a class="btn small outline" href="/requests/<%= r.id %>">View details</a></td>
+        <td><a class="btn small view-btn" href="/requests/<%= r.id %>">View details</a></td>
       </tr>
     <% }) %>
     </tbody>

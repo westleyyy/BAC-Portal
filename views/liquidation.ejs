@@ -2,6 +2,7 @@
 <%- include('partials/topbar') %>
 <main class="page">
   <h1>Liquidation</h1>
+  <%- include('partials/liquidation-tabs', { active: 'list' }) %>
   <p class="muted">After the Admin releases a budget, the requester submits the amount spent with the receipts. The first-level approver checks it (and can edit it), then Finance confirms it and compares it with the released budget. Equal: liquidated. Over: the Admin releases a reimbursement. Under: the requester returns the unspent money to the Admin. A released request with no amount after <%= AGING_DAYS %> days is Closed.</p>
   <%- include('partials/messages') %>
   <% if (outstanding !== null) { %>
@@ -31,7 +32,7 @@
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="from" value="liquidation">
                 <button type="submit" class="btn small">Release <%= money(diff) %></button>
               </form>
-              <a class="btn small outline" href="/requests/<%= r.id %>">View details</a>
+              <a class="btn small view-btn" href="/requests/<%= r.id %>">View details</a>
             </div></td>
           </tr>
         <% }) %>
@@ -58,7 +59,7 @@
             <td class="num"><%= money(r.total) %></td>
             <td><%= r.activity_ymd || '-' %></td>
             <td><% if (a) { %><span class="aging <%= a.warned ? 'soon' : '' %>">Day <%= Math.min(a.day, AGING_DAYS) %> of <%= AGING_DAYS %></span><small class="muted">Closes <%= fmtDate(a.closesAt) %></small><% } else { %><span class="muted">Amount was submitted<%= r.return_remarks ? ', returned for correction' : '' %></span><% } %></td>
-            <td><a class="btn small" href="/requests/<%= r.id %>#return"><%= r.actions.includes('submitliq') ? 'Submit amount' : 'View details' %></a></td>
+            <td><a class="btn small<%= r.actions.includes('submitliq') ? '' : ' view-btn' %>" href="/requests/<%= r.id %>#return"><%= r.actions.includes('submitliq') ? 'Submit amount' : 'View details' %></a></td>
           </tr>
         <% }) %>
         </tbody>
@@ -85,7 +86,7 @@
             <td class="num"><%= r.liq_approved_amount == null ? '-' : money(r.liq_approved_amount) %></td>
             <td><span class="chip <%= statusClass(r.status) %>"><%= STATUS[r.status] %></span></td>
             <td><%= whereIs(r, ROLES, currentUser.id) %></td>
-            <td><a class="btn small" href="/requests/<%= r.id %>#return"><%= r.actions.includes('amountok') ? 'Review amount' : r.actions.includes('liquidate') ? 'Confirm' : 'View details' %></a></td>
+            <td><a class="btn small<%= r.actions.includes('amountok') || r.actions.includes('liquidate') ? '' : ' view-btn' %>" href="/requests/<%= r.id %>#return"><%= r.actions.includes('amountok') ? 'Review amount' : r.actions.includes('liquidate') ? 'Confirm' : 'View details' %></a></td>
           </tr>
         <% }) %>
         </tbody>
@@ -121,7 +122,7 @@
             <td class="num"><%= r.liquidated_amount == null ? '-' : money(r.liquidated_amount) %></td>
             <td class="num"><%= b === 0 ? money(0) : (b < 0 ? 'Reimbursed ' : 'Returned ') + money(Math.abs(b)) %></td>
             <td><%= r.liquidated_at ? fmtDate(r.liquidated_at) : '-' %></td>
-            <td><a class="btn small" href="/requests/<%= r.id %>">View details</a></td>
+            <td><a class="btn small view-btn" href="/requests/<%= r.id %>">View details</a></td>
           </tr>
         <% }) %>
         </tbody>

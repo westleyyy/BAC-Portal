@@ -19,7 +19,6 @@ const loginAttempts = new Map();
 const otpRequests = new Map();
 const secret = () => process.env.SESSION_SECRET;
 
-const normalizeIdentifier = (value) => String(value || '').trim().toLowerCase();
 const minutesRemaining = (until, now) => Math.max(1, Math.ceil((until - now) / 60000));
 const waitText = (ms) => {
   const seconds = Math.max(1, Math.ceil(ms / 1000));
@@ -53,6 +52,11 @@ const authLimiter = rateLimit({
 });
 
 const getUser = async (id) => (await pool.query('SELECT * FROM users WHERE id = ?', [id]))[0][0];
+// Find an account by username or Gmail (any Gmail spelling of the same address).
+const findByIdentifier = async (identifier) => {
+  const canon = v.isValidGmail(identifier) ? v.canonicalGmail(identifier) : null;
+  return (await pool.query('SELECT * FROM users WHERE username = ? OR email_canonical = ? LIMIT 1', [identifier, canon]))[0][0];
+};
 
 // Create and email a fresh code. Returns { ok, message }.
 async function issueOtp(user) {
@@ -205,7 +209,7 @@ router.post('/verify-otp', authLimiter, wrap(async (req, res) => {
 router.post('/resend-otp', authLimiter, wrap(async (req, res) => {
   const user = await pendingUser(req);
   if (!user) return res.redirect('/login');
-  const identifier = normalizeIdentifier(user.email);
+  const identifier = v.normalizeEmail(user.email);
   const now = Date.now();
   const requestStatus = otpRequestStatus(identifier, now);
   if (!requestStatus.allowed) {
@@ -228,7 +232,7 @@ router.get('/login', (req, res) => {
 });
 
 router.post('/login', authLimiter, wrap(async (req, res) => {
-  const identifier = normalizeIdentifier(req.body.identifier);
+  const identifier = v.normalizeEmail(req.body.identifier);
   const password = String(req.body.password || '');
   const now = Date.now();
   const loginAttempt = loginAttempts.get(identifier);
@@ -238,9 +242,7 @@ router.post('/login', authLimiter, wrap(async (req, res) => {
   }
   if (loginAttempt && loginAttempt.lockedUntil <= now) loginAttempts.delete(identifier);
 
-  const canon = v.isValidGmail(identifier) ? v.canonicalGmail(identifier) : null;
-  const [rows] = await pool.query('SELECT * FROM users WHERE username = ? OR email_canonical = ? LIMIT 1', [identifier, canon]);
-  const user = rows[0];
+  const user = await findByIdentifier(identifier);
 
   if (user && Number(user.locked_until) > now) {
     res.flashNow('error', `Too many failed attempts. Try again in ${minutesRemaining(Number(user.locked_until), now)} minute${minutesRemaining(Number(user.locked_until), now) === 1 ? '' : 's'}.`);
@@ -281,6 +283,7 @@ router.post('/login', authLimiter, wrap(async (req, res) => {
   }
   await regenerate(req);                            // new session id on login (prevents session fixation)
   Object.assign(req.session, { userId: user.id, username: user.username, fullName: user.full_name, role: user.role });
+  if (req.body.trust === '1') req.session.cookie.maxAge = 30 * 24 * 60 * 60 * 1000;   // "Trust this device for 30 days": stay signed in (default 8 hours)
   res.redirect('/dashboard');
 }));
 
@@ -295,7 +298,7 @@ router.get('/forgot-password', (req, res) => {
 });
 
 router.post('/forgot-password', authLimiter, wrap(async (req, res) => {
-  const identifier = normalizeIdentifier(req.body.identifier).slice(0, 254);
+  const identifier = v.normalizeEmail(req.body.identifier).slice(0, 254);
   const now = Date.now();
   const requestStatus = otpRequestStatus(identifier, now);
   if (!requestStatus.allowed) {
@@ -307,9 +310,7 @@ router.post('/forgot-password', authLimiter, wrap(async (req, res) => {
   }
   otpRequests.set(identifier, [...requestStatus.timestamps, now]);
 
-  const canon = v.isValidGmail(identifier) ? v.canonicalGmail(identifier) : null;
-  const [rows] = await pool.query('SELECT * FROM users WHERE username = ? OR email_canonical = ? LIMIT 1', [identifier, canon]);
-  const user = rows[0];
+  const user = await findByIdentifier(identifier);
   req.session.resetUserId = user ? user.id : 0;
 
   if (user && user.email_verified && !user.frozen) {

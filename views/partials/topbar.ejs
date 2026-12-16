@@ -1,33 +1,67 @@
-<%# Left-side menu. Every signed-in page includes this right before <main class="page">. %>
-<aside class="sidebar">
-  <a href="/dashboard" class="side-logo"><img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="topbar-logo"></a>
+<%# Left-side menu. Every signed-in page includes this right before <main class="page">.
+    Collapses to an icon rail on desktop and slides in as a drawer on phones (see /js/sidebar.js). %>
+<button type="button" class="side-burger" data-side-open aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+</button>
+<div class="side-backdrop" data-side-close hidden></div>
+<aside class="sidebar" id="sidebar">
+  <div class="side-head">
+    <a href="/dashboard" class="side-logo"><img src="/img/logo.png" alt="Brand Ambassadors, be heard." class="topbar-logo"></a>
+    <button type="button" class="side-toggle" data-side-toggle aria-controls="sidebar" aria-label="Collapse menu" title="Collapse menu">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path class="side-toggle-chev" d="M16 9l-3 3 3 3"/></svg>
+    </button>
+  </div>
   <% var phNow = new Date(); %>
   <div class="side-clock" data-clock aria-label="Philippine date and time">
     <strong data-clock-time><%= phNow.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }) %></strong>
     <span data-clock-date><%= phNow.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }) %></span> <span>PHT</span>
   </div>
+  <%
+    var I = function (d) { return '<svg class="side-ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; };
+    var icons = {
+      dashboard: I('<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>'),
+      requests: I('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>'),
+      liquidation: I('<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>'),
+      days: I('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M12 14v3l2 1"/>'),
+      reports: I('<path d="M3 3v18h18"/><path d="M7 15v2M11 11v6M15 7v10M19 12v5"/>'),
+      users: I('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>'),
+      projects: I('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+      settings: I('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+      bell: I('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>'),
+      logout: I('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>')
+    };
+    var links = [{ href: '/dashboard', label: 'Dashboard', icon: 'dashboard' }];
+    if (['AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN'].includes(currentUser.role)) {
+      links.push({ href: '/requests', label: 'Requests', icon: 'requests' },
+                 { href: '/liquidation', label: 'Liquidation', icon: 'liquidation' },
+                 { href: '/reports', label: 'Reports', icon: 'reports' });
+    }
+    if (currentUser.role === 'WEBADMIN') {
+      links.push({ href: '/admin/users', label: 'Users', icon: 'users' },
+                 { href: '/admin/projects', label: 'Projects', icon: 'projects' });
+    }
+    links.push({ href: '/profile', label: 'Settings', icon: 'settings' });
+  %>
   <nav class="side-nav" aria-label="Main">
-    <a href="/dashboard">Dashboard</a>
-    <% if (['AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN'].includes(currentUser.role)) { %><a href="/requests">Requests</a><a href="/liquidation">Liquidation</a><a href="/liquidation-days">Liquidation days</a><a href="/reports">Reports</a><% } %>
-    <% if (currentUser.role === 'WEBADMIN') { %><a href="/admin/users">Users</a><a href="/admin/projects">Projects</a><% } %>
-    <a href="/profile">Settings</a>
-    <a href="/notifications" class="bell-link" data-bell>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-      Notifications
+    <% links.forEach(function (l) { %><a href="<%= l.href %>" title="<%= l.label %>"><%- icons[l.icon] %><span class="side-label"><%= l.label %></span></a>
+    <% }) %><a href="/notifications" class="bell-link" data-bell title="Notifications">
+      <%- icons.bell %><span class="side-label">Notifications</span>
       <span class="badge" data-bell-count <%- currentUser.unread ? '' : 'hidden' %> aria-label="<%= currentUser.unread %> need your attention"><%= currentUser.unread > 99 ? '99+' : currentUser.unread %></span>
     </a>
   </nav>
   <div class="side-me">
-    <div><strong><%= currentUser.name %></strong><span><%= currentUser.roleLabel %><%= currentUser.ag ? ' | AG ' + currentUser.ag : '' %></span></div>
+    <div class="side-who"><strong><%= currentUser.name %></strong><span><%= currentUser.roleLabel %><%= currentUser.ag ? ' | AG ' + currentUser.ag : '' %></span></div>
     <div class="side-tools">
       <button type="button" class="theme-toggle" data-theme-toggle></button>
       <form method="post" action="/logout">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <button type="submit" class="btn outline small">Log out</button>
+        <button type="submit" class="btn outline small side-logout" title="Log out" aria-label="Log out"><%- icons.logout %><span class="side-label">Log out</span></button>
       </form>
     </div>
   </div>
 </aside>
 <script src="/js/nav-active.js"></script>
+<script src="/js/sidebar.js"></script>
+<script src="/js/details-modal.js"></script>
 <script src="/js/clock.js" defer></script>
 <script src="/js/bell.js" defer></script>

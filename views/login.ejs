@@ -1,27 +1,81 @@
 <%- include('partials/head', { title: 'Log in' }) %>
 <main class="login">
-  <div class="login-brand">
-    <div class="login-plate"><img src="/img/logo.png" alt="Brand Ambassadors, be heard."></div>
-    <p>Budget and payment requests, from approval to liquidation.</p>
-  </div>
-  <div class="login-form">
-    <h1>Log in to the request portal</h1>
-    <p class="muted">Use your Gmail or username.</p>
-    <%- include('partials/messages') %>
-    <form method="post" action="/login" id="login-form" novalidate>
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-      <label for="identifier">Gmail or username</label>
-      <input id="identifier" name="identifier" type="text" autocomplete="username" required value="<%= identifier %>" <%= identifier ? '' : 'autofocus' %>>
+  <section class="login-brand" aria-label="Brand Ambassadors">
+    <svg class="lb-circuit" viewBox="0 0 672 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <g fill="none" stroke="currentColor" stroke-width="1">
+        <path d="M443 86 H552 L600 134 V270"/>
+        <path d="M0 312 H40 L72 340 V470 L118 516 H244"/>
+        <path d="M0 410 H30"/>
+        <path d="M672 60 H620"/>
+      </g>
+      <g fill="currentColor">
+        <circle cx="443" cy="86" r="3.5"/><circle cx="600" cy="270" r="3.5"/>
+        <circle cx="72" cy="340" r="3.5"/><circle cx="244" cy="516" r="3.5"/>
+      </g>
+    </svg>
+    <div class="lb-logo">
+      <span class="lb-icon"><img src="/img/logo.png" alt=""></span>
+      <span class="lb-word"><b>brand<br>ambassadors</b><span>be heard.</span></span>
+    </div>
+    <div class="lb-inner">
+      <p class="lb-eyebrow">Budget Request Portal</p>
+      <h2 class="lb-title">Make <em>every budget</em> count.</h2>
+      <p class="lb-sub">Submit budget requests, track approval progress, and monitor releases and liquidations&mdash;all in one place.</p>
+      <ul class="lb-pills">
+        <li>Budget Approvals</li>
+        <li>Fast Liquidations</li>
+        <li>Secure Trusted Access</li>
+      </ul>
+    </div>
+    <p class="lb-version"><% if (locals.appVersion) { %>v<%= locals.appVersion %> &bull; <% } %>Secure Portal &bull; BAC Enterprise</p>
+  </section>
 
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required <%= identifier ? 'autofocus' : '' %>>
-      <small id="caps" class="caps" role="status" hidden>Caps Lock is on.</small>
+  <section class="login-side">
+    <div class="login-top">
+      <span class="secure-pill" id="secure-pill" hidden>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        Secure Connection
+      </span>
+      <button type="button" class="theme-toggle" data-theme-toggle></button>
+    </div>
 
-      <p class="forgot"><a href="/forgot-password">Forgot password?</a></p>
-      <button type="submit" class="btn">Log in</button>
-    </form>
-    <p class="switch">New here? <a href="/register">Create an account</a><small>New accounts may need the Web Admin’s approval before you can log in.</small></p>
-  </div>
+    <div class="login-form">
+      <h1>Log in to the request portal</h1>
+      <p class="muted">Use your Gmail or username.</p>
+      <%- include('partials/messages') %>
+      <form method="post" action="/login" id="login-form" novalidate>
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <label for="identifier" class="ic-label">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+          Gmail or username
+        </label>
+        <input id="identifier" name="identifier" type="text" autocomplete="username" required value="<%= identifier %>" <%= identifier ? '' : 'autofocus' %>>
+
+        <label for="password" class="ic-label">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          Password
+        </label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required <%= identifier ? 'autofocus' : '' %>>
+        <small id="caps" class="caps" role="status" hidden>Caps Lock is on.</small>
+
+        <p class="forgot"><a href="/forgot-password">Forgot password?</a></p>
+
+        <div class="login-checks">
+          <label class="chk"><input type="checkbox" name="trust" value="1" id="trust"> Trust this device for 30 days
+            <span class="info" tabindex="0" role="img" aria-label="Keeps you signed in on this device for 30 days. Don't use it on a shared computer." title="Keeps you signed in on this device for 30 days. Don't use it on a shared computer.">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-5M12 8h.01"/></svg>
+            </span>
+          </label>
+          <label class="chk"><input type="checkbox" id="remember"> Remember me</label>
+        </div>
+
+        <button type="submit" class="btn login-btn"><span>Log in</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+      </form>
+      <p class="switch">New here? <a href="/register">Create an account</a><small>New accounts require Web Admin's approval before logging in.</small></p>
+    </div>
+  </section>
 </main>
 <script src="/js/login.js"></script>
 <%- include('partials/foot') %>

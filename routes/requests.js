@@ -88,9 +88,8 @@ async function outstandingOf(userId) {
   const [[row]] = await pool.query('SELECT COALESCE(SUM(total), 0) AS t FROM requests WHERE requester_id = ? AND status IN (?)', [userId, R.UNLIQUIDATED]);
   return R.cents(row.t);
 }
-const limitApplies = (user) => R.AE_LIKE_ROLES.includes(user.role);
+const limitApplies = needsApprover;          // the same roles have an approver and a liquidation limit
 const limitMessage = (c) => `You have ${R.money(c / 100)} released but not yet liquidated. Liquidate it to bring it under ${R.money(R.LIMIT_CENTS / 100)} before creating a new request.`;
-const asArray = (v) => [].concat(v === undefined ? [] : v);
 const receiptsOf = async (id) => (await pool.query(
   'SELECT l.id, l.stored_name, l.original_name, l.size_bytes, l.created_at, u.full_name AS uploaded_by_name FROM liquidation_receipts l JOIN users u ON u.id = l.uploaded_by WHERE l.request_id = ? ORDER BY l.id', [id]))[0];
 const attachmentsOf = async (id) => (await pool.query('SELECT id, stored_name, original_name, size_bytes FROM request_attachments WHERE request_id = ? ORDER BY id', [id]))[0];
@@ -110,9 +109,9 @@ async function findProject(user, id) {
   return (await pool.query(`SELECT id, jo_no, project_name FROM projects ${s.where ? s.where + ' AND' : 'WHERE'} id = ?`, [...s.params, id]))[0][0] || null;
 }
 
-async function renderForm(res, req, status, { mode, action, form, remarks, requestId, refLabel, attachments }) {
+async function renderForm(res, req, status, { mode, action, form, remarks, refLabel, attachments }) {
   res.status(status).render('request-form', {
-    mode, action, form, remarks, requestId, refLabel, attachments: attachments || [],
+    mode, action, form, remarks, refLabel, attachments: attachments || [],
     approvers: await approversFor(req.user), projects: await projectsFor(req.user), needsApprover: needsApprover(req.user),
     types: R.TYPES, categories: R.CATEGORIES, maxItems: R.MAX_ITEMS, blankRow: R.blankRow, maxAttachments: R.MAX_ATTACHMENTS,
   });
@@ -127,7 +126,7 @@ async function prepare(req, existingAtts) {
   if (!req.user.ag) errors.push('Your account has no AG No. yet. Ask the Web Admin to assign it.');
   if (files.error) errors.push(files.error);
 
-  const removeIds = new Set(asArray(req.body.remove_attachment).map(Number).filter(Number.isInteger));
+  const removeIds = new Set(R.asArray(req.body.remove_attachment).map(Number).filter(Number.isInteger));
   const removedAtts = (existingAtts || []).filter((a) => removeIds.has(a.id));
   const keptCount = (existingAtts || []).length - removedAtts.length;
   const total = keptCount + files.attachments.length;
@@ -179,6 +178,8 @@ router.get('/dashboard', requireLogin, wrap(async (req, res) => {
   // Salary reduction count: the person's own requests Closed without an amount submitted within 30 days.
   const reductionCount = R.REQUESTER_ROLES.includes(u.role) ? (await pool.query("SELECT COUNT(*) AS n FROM requests WHERE requester_id = ? AND status = 'CLOSED'", [u.id]))[0][0].n : 0;
   res.locals.reductionCount = Number(reductionCount);
+  // Overview cards for people who submit requests: average days to liquidate and the salary reduction count.
+  if (R.REQUESTER_ROLES.includes(u.role)) res.locals.liqCards = { avg: R.average((await liquidatedRows(u.id)).map((r) => r.days)), closed: res.locals.reductionCount };
   // Released budgets: the Admin sees all of them, a requester sees their own.
   const showReleased = u.role === 'ADMIN' || R.REQUESTER_ROLES.includes(u.role);
   const released = showReleased ? rows.filter((r) => R.DONE.includes(r.status) && (u.role === 'ADMIN' || r.requester_id === u.id)) : [];
@@ -187,7 +188,7 @@ router.get('/dashboard', requireLogin, wrap(async (req, res) => {
     const own = rows.filter((r) => r.requester_id === u.id);
     const outstanding = R.outstandingCents(rows, u.id);
     return res.render('dashboard', {
-      mode: 'ae', ROLES, released,
+      mode: 'ae', released,
       cards: R.AE_CARDS.map((c) => ({ ...c, count: R.cardRows(c.key, own).rows.length })),
       returnedCount: own.filter((r) => r.status === 'RETURNED').length,
       track: own.filter((r) => R.OPEN.includes(r.status) || r.status === 'RETURNED'),
@@ -205,7 +206,7 @@ router.get('/dashboard/list/:key', requireLogin, requireRole(...R.REQUESTER_ROLE
   if ((isAe ? R.AE_CARDS : R.STAFF_CARDS).every((c) => c.key !== key)) return notFound(res);
   const all = await dashboardRows(req.user);
   const { card, rows } = R.cardRows(key, isAe ? all.filter((r) => r.requester_id === req.user.id) : all);
-  res.render('request-list', { title: card.label, rows, ROLES, showWhere: isAe });
+  res.render('request-list', { title: card.label, rows, showWhere: isAe });
 }));
 
 // ---------- Requests list (All requests / My requests), with search by JO No. and project name ----------
@@ -217,13 +218,27 @@ router.get('/requests', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', '
   const conds = [], params = [];
   if (tab === 'mine') { conds.push('r.requester_id = ?'); params.push(u.id); }
   else if (!R.SEES_ALL.includes(u.role)) { conds.push(MINE_SQL); params.push(...mineParams(u)); }
+  const like = (t) => '%' + t.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
   if (q) {
-    const like = '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
     conds.push('(r.jo_no LIKE ? OR r.project_name LIKE ? OR r.ref_no LIKE ?)');
-    params.push(like, like, like);
+    params.push(like(q), like(q), like(q));
   }
+  // Advanced filter: JO No., status and type of request.
+  const text = (k) => String(req.query[k] || '').trim().slice(0, 100);
+  const f = {
+    jo: text('jo'),
+    status: R.STATUS[req.query.status] ? req.query.status : '',
+    type: R.TYPES.includes(req.query.type) ? req.query.type : '',
+  };
+  if (f.jo) { conds.push('r.jo_no LIKE ?'); params.push(like(f.jo)); }
+  if (f.status) { conds.push('r.status = ?'); params.push(f.status); }
+  if (f.type) { conds.push('r.request_type = ?'); params.push(f.type); }
+  const active = Object.values(f).filter((v) => v !== '').length;
+  // Keeps the search and filters when switching between All requests and My requests.
+  const keep = new URLSearchParams(Object.entries({ q, ...f }).filter(([, v]) => v !== '')).toString();
   const [rows] = await pool.query(`${LIST_SQL} ${conds.length ? 'WHERE ' + conds.join(' AND ') : ''} ORDER BY r.id DESC LIMIT 300`, params);
-  res.render('requests', { rows, tab, canCreate, ROLES, q });
+  const showTabs = ['AM', 'GM'].includes(u.role);          // only Account / General Managers get the All / My requests tabs
+  res.render('requests', { rows, tab, canCreate, showTabs, q, f, active, keep, TYPES: R.TYPES });
 }));
 
 // ---------- New request ----------
@@ -287,9 +302,10 @@ router.get('/requests/:id', requireLogin, wrap(async (req, res) => {
     "SELECT id, ref_no FROM requests WHERE id <> ? AND jo_no = ? AND total = ? AND status <> 'RETURNED' AND ABS(DATEDIFF(created_at, ?)) <= 30 LIMIT 5",
     [id, r.jo_no, r.total, r.created_at]);
   res.render('request-detail', {
-    r, items, history, releasedBy, liquidatedBy, similar, ROLES, attachments: await attachmentsOf(id), receipts: await receiptsOf(id),
+    r, items, history, releasedBy, liquidatedBy, similar, attachments: await attachmentsOf(id), receipts: await receiptsOf(id),
     routeText: R.routeText(r), maxAttachments: R.MAX_ATTACHMENTS,
     hasPhotos: items.some((i) => i.photo_file), canEdit: r.status === 'RETURNED' && r.requester_id === req.user.id,
+    modal: req.query.modal === '1',          // opened in the View details popup: no side menu
   });
 }));
 
@@ -302,7 +318,7 @@ router.get('/requests/:id/edit', requireLogin, asRequester, wrap(async (req, res
   const [items] = await pool.query('SELECT * FROM request_items WHERE request_id = ? ORDER BY line_no', [id]);
   const [[proj]] = await pool.query('SELECT id FROM projects WHERE jo_no = ?', [r.jo_no]);
   await renderForm(res, req, 200, {
-    mode: 'edit', action: `/requests/${id}/resubmit`, requestId: id, refLabel: R.refNo(r), remarks: r.return_remarks,
+    mode: 'edit', action: `/requests/${id}/resubmit`, refLabel: R.refNo(r), remarks: r.return_remarks,
     attachments: await attachmentsOf(id),
     form: {
       type: r.request_type, projectId: proj ? proj.id : null, approverId: r.approver_id, activityDate: r.activity_ymd || '', purpose: r.purpose,
@@ -325,7 +341,7 @@ router.post('/requests/:id/resubmit', requireLogin, asRequester,
       filesLost(req, errors);
       up.removeFiles(req.files);
       errors.forEach((e) => res.flashNow('error', e));
-      return renderForm(res, req, 400, { mode: 'edit', action: `/requests/${id}/resubmit`, requestId: id, refLabel: R.refNo(r), remarks: r.return_remarks, form: echo(p, req.body), attachments: existingAtts });
+      return renderForm(res, req, 400, { mode: 'edit', action: `/requests/${id}/resubmit`, refLabel: R.refNo(r), remarks: r.return_remarks, form: echo(p, req.body), attachments: existingAtts });
     }
     let ref = R.refNo(r);
     try {
@@ -409,6 +425,15 @@ async function amountReviewers(r) {
   return usersOf('FIN');
 }
 
+// Where to go after an action: the dashboard / liquidation list, the page the View details popup was opened from, or the request.
+function afterAction(req, back) {
+  const page = String(req.body.page || '');
+  if (req.body.from === 'dashboard') return '/dashboard';
+  if (req.body.from === 'liquidation') return '/liquidation';
+  if (req.body.from === 'popup' && /^\/(?!\/)[\w\-\/]*(\?[\w\-=&%.+]*)?$/.test(page)) return page;
+  return back;
+}
+
 const step = (name) => wrap(async (req, res) => {
   const id = idOf(req);
   const r = id && await loadRequest(id);
@@ -416,7 +441,7 @@ const step = (name) => wrap(async (req, res) => {
   const back = `/requests/${id}`;
   const t = STEPS[name].find((s) => s.from === r.status);
   if (!t || !t.who(req.user, r)) { req.flash('error', 'That action is not available on this request right now.'); return res.redirect(back); }
-  const done = req.body.from === 'dashboard' ? '/dashboard' : req.body.from === 'liquidation' ? '/liquidation' : back;     // where to go afterwards
+  const done = afterAction(req, back);     // where to go afterwards
 
   const ctx = {};
   if (name === 'amountok') {          // the AM may edit the amount before approving it
@@ -548,7 +573,7 @@ router.post('/requests/:id/liquidation', requireLogin,
     notify(await amountReviewers(r), id, `Amount spent for ${ref} is ready for your ${to === 'PENDING_LIQ_REVIEW' ? 'confirmation' : 'review'}`,
       [`${req.user.name} submitted ${R.money(amount / 100)} spent for ${ref} (${R.money(r.total)} released).`, 'Check the receipts and approve it from the Liquidation tab.'], 'mail');
     req.flash('success', `Amount for ${ref} submitted to ${who}.`);
-    res.redirect(req.body.from === 'liquidation' ? '/liquidation' : back);
+    res.redirect(afterAction(req, back));
   }));
 
 // ---------- Liquidation tab: budgets waiting for liquidation, balances being settled, and completed ones ----------
@@ -564,7 +589,6 @@ router.get('/liquidation', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN'
   const rows = await visibleRows(u, 'r.status IN (?)', [R.UNLIQUIDATED.concat(R.SETTLING, ['LIQUIDATED', 'CLOSED'])]);
   const outstanding = limitApplies(u) ? await outstandingOf(u.id) : null;
   res.render('liquidation', {
-    ROLES,
     toSubmit: rows.filter((r) => r.status === 'RELEASED'),
     inReview: rows.filter((r) => R.AMOUNT_STEPS.includes(r.status)),
     settling: rows.filter((r) => R.SETTLING.includes(r.status)),
@@ -578,25 +602,32 @@ router.get('/liquidation', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN'
 // ---------- Liquidation days: days from the request to Finance confirming the amount spent, and the salary reduction count ----------
 // Salary reduction count = the requester's requests that were Closed because no amount was submitted within 30 days.
 // Requesters see their own; Finance, Admin and General Managers see everyone, with a summary per requester.
+// Liquidated requests (everyone's, or one requester's) with the days each took to liquidate.
+async function liquidatedRows(userId) {
+  const [rows] = await pool.query(
+    `SELECT r.id, r.ref_no, r.requester_id, r.created_at, DATE_FORMAT(r.activity_date, '%Y-%m-%d') AS activity_ymd, r.status, r.total,
+       u.full_name AS requester_name, u.role AS requester_role, u.ag_no AS requester_ag,
+       (SELECT MAX(h.created_at) FROM request_history h WHERE h.request_id = r.id AND h.action = 'LIQUIDATED') AS finance_at
+     FROM requests r JOIN users u ON u.id = r.requester_id
+     WHERE EXISTS (SELECT 1 FROM request_history h WHERE h.request_id = r.id AND h.action = 'LIQUIDATED') ${userId ? 'AND r.requester_id = ?' : ''}
+     ORDER BY finance_at DESC LIMIT 1000`, userId ? [userId] : []);
+  rows.forEach((r) => { r.days = R.liquidationDays(r.created_at, r.finance_at); });
+  return rows;
+}
 async function salaryReductions(userId) {
   const [rows] = await pool.query(
     `SELECT u.id, u.full_name, u.role, u.ag_no, COUNT(r.id) AS closed, COALESCE(SUM(r.total), 0) AS closed_amount
      FROM users u JOIN requests r ON r.requester_id = u.id AND r.status = 'CLOSED' ${userId ? 'WHERE u.id = ?' : ''} GROUP BY u.id`, userId ? [userId] : []);
   return rows;
 }
-router.get('/liquidation-days', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'ADMIN'), wrap(async (req, res) => {
+// Liquidation days is a tab of the Liquidation page. The old addresses still work.
+router.get(['/liquidation-days', '/dashboard/liquidation-days'], requireLogin, (req, res) => res.redirect('/liquidation/days' + (req.query.tab === 'mine' ? '?tab=mine' : '')));
+router.get('/liquidation/days', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'ADMIN'), wrap(async (req, res) => {
   const u = req.user;
-  const all = ['FIN', 'ADMIN', 'GM'].includes(u.role);
+  const all = R.SEES_ALL.includes(u.role);
   const isRequester = R.REQUESTER_ROLES.includes(u.role);
   const tab = all && isRequester && req.query.tab === 'mine' ? 'mine' : all ? 'all' : 'mine';
-  const [rows] = await pool.query(
-    `SELECT r.id, r.ref_no, r.requester_id, r.created_at, DATE_FORMAT(r.activity_date, '%Y-%m-%d') AS activity_ymd, r.status, r.total,
-       u.full_name AS requester_name, u.role AS requester_role, u.ag_no AS requester_ag,
-       (SELECT MAX(h.created_at) FROM request_history h WHERE h.request_id = r.id AND h.action = 'LIQUIDATED') AS finance_at
-     FROM requests r JOIN users u ON u.id = r.requester_id
-     WHERE EXISTS (SELECT 1 FROM request_history h WHERE h.request_id = r.id AND h.action = 'LIQUIDATED') ${tab === 'mine' ? 'AND r.requester_id = ?' : ''}
-     ORDER BY finance_at DESC LIMIT 1000`, tab === 'mine' ? [u.id] : []);
-  rows.forEach((r) => { r.days = R.liquidationDays(r.created_at, r.finance_at); });
+  const rows = await liquidatedRows(tab === 'mine' ? u.id : null);
   const reductions = await salaryReductions(tab === 'mine' ? u.id : null);
   // Per requester: how many were liquidated, the average days, and the salary reduction count.
   const people = new Map();
@@ -610,7 +641,7 @@ router.get('/liquidation-days', requireLogin, requireRole(...R.REQUESTER_ROLES, 
   });
   const summary = [...people.values()].map((p) => ({ ...p, count: p.days.length, avg: R.average(p.days) }))
     .sort((a, b) => b.closed - a.closed || (b.avg || 0) - (a.avg || 0));
-  res.render('liquidation-days', { ROLES, rows, summary, tab, all, isRequester, avg: R.average(rows.map((r) => r.days)) });
+  res.render('liquidation-days', { rows, summary, tab, all, isRequester, avg: R.average(rows.map((r) => r.days)) });
 }));
 
 // ---------- Reports: totals by project and by requester, with a CSV download ----------

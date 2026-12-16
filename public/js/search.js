@@ -18,3 +18,16 @@
   }
   box.addEventListener('input', run);
 })();
+
+// Requests page: the Advanced filter button opens and closes the filter panel.
+(function () {
+  var btn = document.querySelector('[data-adv-toggle]');
+  var panel = btn && document.getElementById(btn.getAttribute('aria-controls'));
+  if (!panel) return;
+  btn.addEventListener('click', function () {
+    var open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) { var first = panel.querySelector('input,select'); if (first) first.focus(); }
+  });
+})();

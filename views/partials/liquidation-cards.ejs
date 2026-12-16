@@ -1,0 +1,5 @@
+<%# Dashboard Overview, for people who submit requests: their own liquidation numbers. Each card opens the requests behind it. %>
+<% if (locals.liqCards) { %>
+  <a class="stat" href="/liquidation/days?tab=mine"><b><%= liqCards.avg === null ? '-' : liqCards.avg %></b><span>Average days to liquidate</span><em>View requests</em></a>
+  <a class="stat" href="/requests?tab=mine&amp;status=CLOSED"><b><%= liqCards.closed %></b><span>Salary reduction count</span><em>View requests</em></a>
+<% } %>
