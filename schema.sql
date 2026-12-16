@@ -28,6 +28,20 @@ CREATE TABLE IF NOT EXISTS users (
 ) ENGINE=InnoDB;
 -- The login sessions table ("sessions") is created automatically by the app on first start.
 
+CREATE TABLE IF NOT EXISTS trusted_devices (
+  id            INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id       INT UNSIGNED NOT NULL,
+  token_hash    CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_agent    VARCHAR(512) NULL,
+  ip_address    VARCHAR(45) NULL,
+  expires_at    DATETIME NOT NULL,
+  last_used_at  DATETIME NULL,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_trusted_devices_token_hash (token_hash),
+  KEY idx_trusted_devices_user_expiry (user_id, expires_at),
+  CONSTRAINT fk_trusted_devices_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- ---------- Requests (safe to run again on an existing database) ----------
 CREATE TABLE IF NOT EXISTS requests (
   id              INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

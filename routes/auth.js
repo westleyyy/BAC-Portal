@@ -1,8 +1,9 @@
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const pool = require('../config/db');
-const { sendOtpEmail, sendResetEmail, sendNotice } = require('../lib/mailer');
+const { sendOtpEmail, sendDeviceOtpEmail, sendResetEmail, sendNotice } = require('../lib/mailer');
 const v = require('../lib/validators');
 const otp = require('../lib/otp');
 const { wrap, regenerate } = require('../middleware/security');
@@ -15,6 +16,7 @@ const LOGIN_LOCK_MS = 15 * 60 * 1000;
 const RESET_COOLDOWN_MS = 60 * 1000;
 const RESET_WINDOW_MS = 15 * 60 * 1000;
 const MAX_RESET_REQUESTS = 3;
+const TRUSTED_DEVICE_MS = 30 * 24 * 60 * 60 * 1000;
 const loginAttempts = new Map();
 const otpRequests = new Map();
 const secret = () => process.env.SESSION_SECRET;
@@ -55,7 +57,7 @@ const authLimiter = rateLimit({
 const getUser = async (id) => (await pool.query('SELECT * FROM users WHERE id = ?', [id]))[0][0];
 
 // Create and email a fresh code. Returns { ok, message }.
-async function issueOtp(user) {
+async function issueOtp(user, sendEmail = sendOtpEmail) {
   const now = Date.now();
   const last = Number(user.otp_last_sent_at) || 0;
   if (now - last < otp.RESEND_COOLDOWN_MS) {
@@ -66,7 +68,7 @@ async function issueOtp(user) {
 
   const code = otp.generateOtp();
   try {
-    await sendOtpEmail(user.email, user.full_name, code);
+    await sendEmail(user.email, user.full_name, code);
   } catch (err) {
     console.error('Could not send OTP email:', err.code || '', String(err.message).split('\n')[0]);
     return { ok: false, message: 'We could not send the email right now. Please press Resend OTP in a moment.' };
@@ -78,6 +80,18 @@ async function issueOtp(user) {
 }
 
 const clearOtp = (id) => pool.query('UPDATE users SET otp_hash = NULL, otp_expires_at = NULL, otp_attempts = 0 WHERE id = ?', [id]);
+const hashDeviceToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const deviceCookieOptions = {
+  httpOnly: true,
+  sameSite: 'lax',
+  secure: process.env.NODE_ENV === 'production',
+  maxAge: TRUSTED_DEVICE_MS,
+  path: '/',
+};
+
+function completeLogin(req, user) {
+  Object.assign(req.session, { userId: user.id, username: user.username, fullName: user.full_name, role: user.role });
+}
 
 // ---------- Register ----------
 router.get('/register', (req, res) => {
@@ -221,6 +235,119 @@ router.post('/resend-otp', authLimiter, wrap(async (req, res) => {
   res.redirect('/verify-otp');
 }));
 
+// ---------- Trusted-device verification ----------
+async function pendingDeviceUser(req) {
+  if (!req.session.pending_2fa_user_id) return null;
+  const user = await getUser(req.session.pending_2fa_user_id);
+  return user && user.email_verified && user.approved && !user.frozen ? user : null;
+}
+
+function renderDeviceVerify(res, user) {
+  const now = Date.now();
+  const active = user.otp_hash && Number(user.otp_expires_at) > now;
+  res.render('verify-device', {
+    email: otp.maskEmail(user.email),
+    remaining: active ? Math.ceil((Number(user.otp_expires_at) - now) / 1000) : 0,
+    wait: Math.max(0, Math.ceil((otp.RESEND_COOLDOWN_MS - (now - (Number(user.otp_last_sent_at) || 0))) / 1000)),
+  });
+}
+
+router.get('/login/verify-device', wrap(async (req, res) => {
+  const user = await pendingDeviceUser(req);
+  if (!user) {
+    delete req.session.pending_2fa_user_id;
+    req.flash('error', 'Please log in again to verify this device.');
+    return res.redirect('/login');
+  }
+  renderDeviceVerify(res, user);
+}));
+
+router.post('/login/verify-device', authLimiter, wrap(async (req, res) => {
+  const user = await pendingDeviceUser(req);
+  if (!user) {
+    delete req.session.pending_2fa_user_id;
+    req.flash('error', 'Please log in again to verify this device.');
+    return res.redirect('/login');
+  }
+
+  const code = String(req.body.otp || '').trim();
+  const now = Date.now();
+  if (!user.otp_hash || !user.otp_expires_at) {
+    res.flashNow('error', 'No active code. Press Resend OTP to get a new one.');
+  } else if (now > Number(user.otp_expires_at)) {
+    await clearOtp(user.id);
+    res.flashNow('error', 'That code has expired. Press Resend OTP to get a new one.');
+  } else if (user.otp_attempts >= otp.MAX_ATTEMPTS) {
+    await clearOtp(user.id);
+    res.flashNow('error', 'Too many wrong attempts. Press Resend OTP to get a new code.');
+  } else if (!/^\d{6}$/.test(code)) {
+    res.flashNow('error', 'Enter the 6-digit code.');
+  } else if (otp.safeEqual(user.otp_hash, otp.hashOtp(user.id, code, secret()))) {
+    const [result] = await pool.query(
+      'UPDATE users SET otp_hash = NULL, otp_expires_at = NULL, otp_attempts = 0, otp_send_count = 0 WHERE id = ? AND otp_hash = ? AND otp_expires_at > ? AND otp_attempts < ?',
+      [user.id, user.otp_hash, now, otp.MAX_ATTEMPTS]);
+    if (result.affectedRows === 1) {
+      delete req.session.pending_2fa_user_id;
+      await regenerate(req);
+      completeLogin(req, user);
+
+      if (req.body.trust_device === '1') {
+        const token = crypto.randomBytes(32).toString('base64url');
+        const userAgent = String(req.get('user-agent') || '').slice(0, 512);
+        const ipAddress = String(req.ip || req.socket.remoteAddress || '').slice(0, 45);
+        await pool.query(
+          'INSERT INTO trusted_devices (user_id, token_hash, user_agent, ip_address, expires_at, last_used_at) VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY), NOW())',
+          [user.id, hashDeviceToken(token), userAgent, ipAddress]);
+        res.cookie('bac_device_token', token, deviceCookieOptions);
+      } else {
+        res.clearCookie('bac_device_token', { httpOnly: true, sameSite: 'lax', secure: deviceCookieOptions.secure, path: '/' });
+      }
+
+      req.flash('success', 'You are now logged in.');
+      return res.redirect('/dashboard');
+    }
+    res.flashNow('error', 'That code was already used. Request a new one.');
+  } else {
+    const attempts = user.otp_attempts + 1;
+    await pool.query('UPDATE users SET otp_attempts = ? WHERE id = ?', [attempts, user.id]);
+    const left = otp.MAX_ATTEMPTS - attempts;
+    if (left <= 0) {
+      await clearOtp(user.id);
+      res.flashNow('error', 'Too many wrong attempts. Press Resend OTP to get a new code.');
+    } else {
+      res.flashNow('error', `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} left.`);
+    }
+  }
+  renderDeviceVerify(res, await getUser(user.id));
+}));
+
+router.post('/login/resend-device-otp', authLimiter, wrap(async (req, res) => {
+  const user = await pendingDeviceUser(req);
+  if (!user) {
+    delete req.session.pending_2fa_user_id;
+    req.flash('error', 'Please log in again to verify this device.');
+    return res.redirect('/login');
+  }
+  const identifier = normalizeIdentifier(user.email);
+  const now = Date.now();
+  const requestStatus = otpRequestStatus(identifier, now);
+  if (!requestStatus.allowed) {
+    const message = requestStatus.reason === 'cooldown'
+      ? `Please wait ${waitText(requestStatus.wait)} before requesting another OTP.`
+      : `Too many OTP requests. Please wait ${waitText(requestStatus.wait)} before trying again.`;
+    req.flash('error', message);
+    return res.redirect('/login/verify-device');
+  }
+  otpRequests.set(identifier, [...requestStatus.timestamps, now]);
+  const details = {
+    userAgent: String(req.get('user-agent') || '').slice(0, 512),
+    ipAddress: String(req.ip || req.socket.remoteAddress || '').slice(0, 45),
+  };
+  const result = await issueOtp(user, (email, name, code) => sendDeviceOtpEmail(email, name, code, details));
+  req.flash(result.ok ? 'success' : 'error', result.message);
+  res.redirect('/login/verify-device');
+}));
+
 // ---------- Login / logout ----------
 router.get('/login', (req, res) => {
   if (req.session.userId) return res.redirect('/dashboard');
@@ -279,9 +406,36 @@ router.post('/login', authLimiter, wrap(async (req, res) => {
     res.flashNow('error', 'Your account is waiting for Admin approval.');
     return res.status(403).render('login', { identifier });
   }
-  await regenerate(req);                            // new session id on login (prevents session fixation)
-  Object.assign(req.session, { userId: user.id, username: user.username, fullName: user.full_name, role: user.role });
-  res.redirect('/dashboard');
+
+  await pool.query('DELETE FROM trusted_devices WHERE user_id = ? AND expires_at <= NOW()', [user.id]);
+  const token = req.cookies && req.cookies.bac_device_token;
+  let trustedDevice = null;
+  if (typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+    const [devices] = await pool.query(
+      'SELECT id FROM trusted_devices WHERE user_id = ? AND token_hash = ? AND expires_at > NOW() LIMIT 1',
+      [user.id, hashDeviceToken(token)]);
+    trustedDevice = devices[0] || null;
+  }
+  if (trustedDevice) {
+    const [updated] = await pool.query(
+      'UPDATE trusted_devices SET last_used_at = NOW() WHERE id = ? AND user_id = ? AND expires_at > NOW()',
+      [trustedDevice.id, user.id]);
+    if (updated.affectedRows === 1) {
+      await regenerate(req);
+      completeLogin(req, user);
+      return res.redirect('/dashboard');
+    }
+  }
+
+  await regenerate(req);
+  req.session.pending_2fa_user_id = user.id;
+  const details = {
+    userAgent: String(req.get('user-agent') || '').slice(0, 512),
+    ipAddress: String(req.ip || req.socket.remoteAddress || '').slice(0, 45),
+  };
+  const result = await issueOtp(user, (email, name, code) => sendDeviceOtpEmail(email, name, code, details));
+  req.flash(result.ok ? 'success' : 'error', result.message);
+  res.redirect('/login/verify-device');
 }));
 
 // ---------- Forgot / reset password ----------
