@@ -23,6 +23,7 @@
       <a class="stat<%= c.key === 'you' && c.count ? ' primary' : '' %>" href="/dashboard/list/<%= c.key %>"><b><%= c.count %></b><span><%= c.label %></span><em>View list</em></a>
     <% }) %>
   </div>
+  <% if (reductionCount) { %><div class="alert error" role="status"><strong>Salary reduction count: <%= reductionCount %>.</strong> <%= reductionCount === 1 ? 'One request was' : reductionCount + ' requests were' %> Closed because no amount spent was submitted within <%= AGING_DAYS %> days. <a href="/liquidation-days">See liquidation days</a></div><% } %>
   <% if (returnedCount) { %><div class="alert warn" role="status"><%= returnedCount %> request<%= returnedCount === 1 ? ' was' : 's were' %> returned to you and need<%= returnedCount === 1 ? 's' : '' %> your changes.</div><% } %>
   <% if (blocked) { %>
     <div class="alert error" role="status"><strong>New requests are on hold.</strong> You have <%= money(outstanding / 100) %> released but not yet liquidated (limit <%= money(limitCents / 100) %>). <a href="/liquidation">Liquidate your released budgets</a> to create new requests again.</div>
@@ -76,6 +77,7 @@
     <a class="stat" href="/dashboard/list/budget"><b><%= money(stats.releasedTotal) %></b><span>Budget released</span><em>View list</em></a>
   </div>
 
+  <% if (reductionCount) { %><div class="alert error" role="status"><strong>Salary reduction count: <%= reductionCount %>.</strong> <%= reductionCount === 1 ? 'One of your requests was' : reductionCount + ' of your requests were' %> Closed because no amount spent was submitted within <%= AGING_DAYS %> days. <a href="/liquidation-days?tab=mine">See liquidation days</a></div><% } %>
   <section class="card">
     <h2>Needs your action</h2>
     <p class="muted">Open View details to act: approve or return<%= currentUser.role === 'ADMIN' ? ', release a budget or a reimbursement' : '' %><%= currentUser.role === 'FIN' ? ', confirm an amount spent or returned money' : '' %><%= ['AM','GM'].includes(currentUser.role) ? ', approve an amount spent, or submit the amount spent for your own request' : '' %>.</p>

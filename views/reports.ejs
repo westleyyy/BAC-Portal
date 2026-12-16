@@ -12,7 +12,7 @@
   <form class="filters" method="get" action="/reports">
     <div><label for="from">From</label><input type="date" name="from" id="from" value="<%= range.from %>"></div>
     <div><label for="to">To</label><input type="date" name="to" id="to" value="<%= range.to %>"></div>
-    <div><label for="jo">JO No.</label><input name="jo" id="jo" value="<%= range.jo %>" inputmode="numeric" maxlength="30" size="8"></div>
+    <div><label for="jo">JO No.</label><input name="jo" id="jo" value="<%= range.jo %>" maxlength="30" size="10"></div>
     <div><label for="ag">AG No.</label><select name="ag" id="ag"><option value="">All</option><% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>" <%= range.ag === g ? 'selected' : '' %>>AG <%= g %></option><% }) %></select></div>
     <div><label for="status">Status</label><select name="status" id="status"><option value="">All</option><% Object.keys(STATUS).forEach(function (k) { %><option value="<%= k %>" <%= range.status === k ? 'selected' : '' %>><%= STATUS[k] %></option><% }) %></select></div>
     <button type="submit" class="btn small">Apply</button>
