@@ -2,27 +2,22 @@
 <%- include('partials/topbar') %>
 <main class="page narrow">
   <h1>Profile Settings</h1>
-  <p class="muted">Manage your account information and password.</p>
+  <p class="muted">Change your account password.</p>
   <%- include('partials/messages') %>
 
   <section class="card">
     <h2>Profile information</h2>
-    <form method="post" action="/profile/update-name">
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-      <label for="email">Email</label>
-      <input id="email" type="email" value="<%= user.email %>" readonly class="readonly">
-
-      <label for="role">Role</label>
-      <input id="role" type="text" value="<%= user.role %>" readonly class="readonly">
-
-      <label for="ag-no">AG No.</label>
-      <input id="ag-no" type="text" value="<%= user.ag_no || '' %>" readonly class="readonly">
-
-      <label for="full-name">Full Name</label>
-      <input id="full-name" name="full_name" type="text" value="<%= user.full_name %>" minlength="2" maxlength="80" required>
-
-      <button type="submit" class="btn narrow-btn">Save</button>
-    </form>
+    <div class="tw">
+      <table>
+        <thead><tr><th>Field</th><th>Information</th></tr></thead>
+        <tbody>
+          <tr><td>Email</td><td><%= user.email %></td></tr>
+          <tr><td>Role</td><td><%= user.role === 'AE' ? 'Account Executive (AE)' : (ROLES[user.role] || user.role) %></td></tr>
+          <tr><td>AG No.</td><td><%= user.ag_no || '' %></td></tr>
+          <tr><td>Full Name</td><td><%= user.full_name %></td></tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <section class="card">

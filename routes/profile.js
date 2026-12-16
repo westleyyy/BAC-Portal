@@ -20,20 +20,6 @@ router.get('/', wrap(async (req, res) => {
   res.render('profile', { user });
 }));
 
-router.post('/update-name', wrap(async (req, res) => {
-  const fullName = String(req.body.full_name || '').replace(/\s+/g, ' ').trim();
-  if (fullName.length < 2 || fullName.length > 80) {
-    req.flash('error', 'Enter your full name (2 to 80 characters).');
-    return res.redirect('/profile');
-  }
-
-  await pool.query('UPDATE users SET full_name = ? WHERE id = ?', [fullName, req.session.userId]);
-  req.session.fullName = fullName;
-  req.session.user = { ...(req.session.user || {}), full_name: fullName, fullName };
-  req.flash('success', 'Full name updated.');
-  res.redirect('/profile');
-}));
-
 router.post('/change-password', wrap(async (req, res) => {
   const currentPassword = String(req.body.current_password || '');
   const newPassword = String(req.body.new_password || '');
