@@ -1,0 +1,58 @@
+<%- include('partials/head', { title: 'Liquidation days' }) %>
+<%- include('partials/topbar') %>
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Liquidation days</h1>
+      <p class="muted"><%= rows.length %> liquidated request<%= rows.length === 1 ? '' : 's' %>. Average: <strong><%= avg === null ? '-' : avg + ' day' + (avg === 1 ? '' : 's') %></strong></p>
+    </div>
+  </div>
+  <%- include('partials/messages') %>
+
+  <% if (all && isRequester) { %>
+  <nav class="subtabs" aria-label="Liquidation days lists">
+    <a href="/liquidation-days" <%- tab === 'all' ? 'aria-current="page"' : '' %>>All requesters</a>
+    <a href="/liquidation-days?tab=mine" <%- tab === 'mine' ? 'aria-current="page"' : '' %>>Mine</a>
+  </nav>
+  <% } %>
+
+  <% if (tab === 'mine') { var me = summary[0] || { closed: 0, closedAmount: 0 }; %>
+  <div class="stats">
+    <div class="stat"><b><%= avg === null ? '-' : avg %></b><span>Average days to liquidate</span></div>
+    <div class="stat <%= me.closed ? 'primary' : '' %>"><b><%= me.closed %></b><span>Salary reduction count</span></div>
+  </div>
+  <% } else { %>
+  <section class="card">
+    <h2>By requester</h2>
+    <% if (!summary.length) { %><p class="empty">Nothing yet.</p><% } else { %>
+    <div class="tw"><table>
+      <thead><tr><th>Requester</th><th>AG No.</th><th class="num">Liquidated</th><th class="num">Average days</th><th class="num">Salary reduction count</th><th class="num">Closed amount</th></tr></thead>
+      <tbody><% summary.forEach(function (p) { %>
+        <tr><td><%= p.name %><small class="muted"><%= ROLES[p.role] || p.role %></small></td><td><%= p.ag ? 'AG ' + p.ag : '-' %></td><td class="num"><%= p.count %></td><td class="num"><%= p.avg === null ? '-' : p.avg %></td><td class="num"><% if (p.closed) { %><span class="chip hot"><%= p.closed %></span><% } else { %>0<% } %></td><td class="num"><%= p.closed ? money(p.closedAmount) : '-' %></td></tr>
+      <% }) %></tbody>
+    </table></div>
+    <% } %>
+  </section>
+  <% } %>
+
+  <section class="card">
+    <h2>Requests</h2>
+    <% if (!rows.length) { %><p class="empty">No liquidated requests yet.</p><% } else { %>
+    <div class="tw"><table>
+      <thead><tr><th>Ref No.</th><% if (tab === 'all') { %><th>Requester</th><% } %><th>Request Date</th><th>Activity Date</th><th>Liquidated date (Finance)</th><th class="num">Day of liquidation</th></tr></thead>
+      <tbody><% rows.forEach(function (r) { %>
+        <tr data-href="/requests/<%= r.id %>">
+          <td class="amt"><a href="/requests/<%= r.id %>"><strong><%= refNo(r) %></strong></a></td>
+          <% if (tab === 'all') { %><td><%= r.requester_name %></td><% } %>
+          <td><%= new Date(r.created_at).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' }) %></td>
+          <td><%= r.activity_ymd ? new Date(r.activity_ymd + 'T00:00:00+08:00').toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' }) : '-' %></td>
+          <td><%= new Date(r.finance_at).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' }) %></td>
+          <td class="num"><strong><%= r.days %></strong> day<%= r.days === 1 ? '' : 's' %></td>
+        </tr>
+      <% }) %></tbody>
+    </table></div>
+    <% if (rows.length >= 1000) { %><p class="muted" style="margin-top:12px">Showing the latest 1,000.</p><% } %>
+    <% } %>
+  </section>
+</main>
+<%- include('partials/foot') %>

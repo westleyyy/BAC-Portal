@@ -313,3 +313,21 @@ test('progress bar follows each route', () => {
   assert.strictEqual(R.statusClass('CLOSED'), 'no closed');
   assert.strictEqual(R.STATUS.CLOSED, 'Closed');
 });
+
+test('JO No. accepts hyphens between numbers', () => {
+  assert.strictEqual(R.normalizeJo('2026-3001'), '2026-3001');
+  assert.strictEqual(R.normalizeJo(' 2026-3001-2 '), '2026-3001-2');
+  assert.strictEqual(R.normalizeJo('JB 2026-3001'), '2026-3001');
+  assert.strictEqual(R.normalizeJo('2026--3001'), null);
+  assert.strictEqual(R.normalizeJo('2026-'), null);
+  assert.strictEqual(R.normalizeJo('20A6-3001'), null);
+  assert.strictEqual(R.makeRef('2026-3001', 1), 'JV 2026-3001-01');
+});
+
+test('liquidation days count Philippine calendar days from request to Finance confirmation', () => {
+  assert.strictEqual(R.liquidationDays('2026-12-10T01:00:00Z', '2026-12-15T02:00:00Z'), 5);     // Dec 10 -> Dec 15
+  assert.strictEqual(R.liquidationDays('2026-12-09T17:00:00Z', '2026-12-15T02:00:00Z'), 5);     // 1 AM Dec 10 in Manila
+  assert.strictEqual(R.liquidationDays('2026-12-10T01:00:00Z', '2026-12-10T09:00:00Z'), 0);
+  assert.strictEqual(R.average([5, 6]), 5.5);
+  assert.strictEqual(R.average([]), null);
+});

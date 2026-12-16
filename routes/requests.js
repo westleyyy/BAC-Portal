@@ -176,6 +176,9 @@ router.get('/dashboard', requireLogin, wrap(async (req, res) => {
     return res.render('dashboard', { mode: 'webadmin', pendingUsers: c.n, projectCount: p.n });
   }
   const rows = await dashboardRows(u);
+  // Salary reduction count: the person's own requests Closed without an amount submitted within 30 days.
+  const reductionCount = R.REQUESTER_ROLES.includes(u.role) ? (await pool.query("SELECT COUNT(*) AS n FROM requests WHERE requester_id = ? AND status = 'CLOSED'", [u.id]))[0][0].n : 0;
+  res.locals.reductionCount = Number(reductionCount);
   // Released budgets: the Admin sees all of them, a requester sees their own.
   const showReleased = u.role === 'ADMIN' || R.REQUESTER_ROLES.includes(u.role);
   const released = showReleased ? rows.filter((r) => R.DONE.includes(r.status) && (u.role === 'ADMIN' || r.requester_id === u.id)) : [];
@@ -570,6 +573,44 @@ router.get('/liquidation', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN'
     closed: rows.filter((r) => r.status === 'CLOSED').slice(0, 100),
     outstanding, limitCents: R.LIMIT_CENTS,
   });
+}));
+
+// ---------- Liquidation days: days from the request to Finance confirming the amount spent, and the salary reduction count ----------
+// Salary reduction count = the requester's requests that were Closed because no amount was submitted within 30 days.
+// Requesters see their own; Finance, Admin and General Managers see everyone, with a summary per requester.
+async function salaryReductions(userId) {
+  const [rows] = await pool.query(
+    `SELECT u.id, u.full_name, u.role, u.ag_no, COUNT(r.id) AS closed, COALESCE(SUM(r.total), 0) AS closed_amount
+     FROM users u JOIN requests r ON r.requester_id = u.id AND r.status = 'CLOSED' ${userId ? 'WHERE u.id = ?' : ''} GROUP BY u.id`, userId ? [userId] : []);
+  return rows;
+}
+router.get('/liquidation-days', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'ADMIN'), wrap(async (req, res) => {
+  const u = req.user;
+  const all = ['FIN', 'ADMIN', 'GM'].includes(u.role);
+  const isRequester = R.REQUESTER_ROLES.includes(u.role);
+  const tab = all && isRequester && req.query.tab === 'mine' ? 'mine' : all ? 'all' : 'mine';
+  const [rows] = await pool.query(
+    `SELECT r.id, r.ref_no, r.requester_id, r.created_at, DATE_FORMAT(r.activity_date, '%Y-%m-%d') AS activity_ymd, r.status, r.total,
+       u.full_name AS requester_name, u.role AS requester_role, u.ag_no AS requester_ag,
+       (SELECT MAX(h.created_at) FROM request_history h WHERE h.request_id = r.id AND h.action = 'LIQUIDATED') AS finance_at
+     FROM requests r JOIN users u ON u.id = r.requester_id
+     WHERE EXISTS (SELECT 1 FROM request_history h WHERE h.request_id = r.id AND h.action = 'LIQUIDATED') ${tab === 'mine' ? 'AND r.requester_id = ?' : ''}
+     ORDER BY finance_at DESC LIMIT 1000`, tab === 'mine' ? [u.id] : []);
+  rows.forEach((r) => { r.days = R.liquidationDays(r.created_at, r.finance_at); });
+  const reductions = await salaryReductions(tab === 'mine' ? u.id : null);
+  // Per requester: how many were liquidated, the average days, and the salary reduction count.
+  const people = new Map();
+  rows.forEach((r) => {
+    if (!people.has(r.requester_id)) people.set(r.requester_id, { id: r.requester_id, name: r.requester_name, role: r.requester_role, ag: r.requester_ag, days: [], closed: 0, closedAmount: 0 });
+    people.get(r.requester_id).days.push(r.days);
+  });
+  reductions.forEach((x) => {
+    if (!people.has(x.id)) people.set(x.id, { id: x.id, name: x.full_name, role: x.role, ag: x.ag_no, days: [], closed: 0, closedAmount: 0 });
+    Object.assign(people.get(x.id), { closed: Number(x.closed), closedAmount: Number(x.closed_amount) });
+  });
+  const summary = [...people.values()].map((p) => ({ ...p, count: p.days.length, avg: R.average(p.days) }))
+    .sort((a, b) => b.closed - a.closed || (b.avg || 0) - (a.avg || 0));
+  res.render('liquidation-days', { ROLES, rows, summary, tab, all, isRequester, avg: R.average(rows.map((r) => r.days)) });
 }));
 
 // ---------- Reports: totals by project and by requester, with a CSV download ----------

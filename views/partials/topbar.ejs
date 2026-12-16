@@ -8,7 +8,7 @@
   </div>
   <nav class="side-nav" aria-label="Main">
     <a href="/dashboard">Dashboard</a>
-    <% if (['AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN'].includes(currentUser.role)) { %><a href="/requests">Requests</a><a href="/liquidation">Liquidation</a><a href="/reports">Reports</a><% } %>
+    <% if (['AE','LOG','PUR','PS','BL','AM','GM','FIN','ADMIN'].includes(currentUser.role)) { %><a href="/requests">Requests</a><a href="/liquidation">Liquidation</a><a href="/liquidation-days">Liquidation days</a><a href="/reports">Reports</a><% } %>
     <% if (currentUser.role === 'WEBADMIN') { %><a href="/admin/users">Users</a><a href="/admin/projects">Projects</a><% } %>
     <a href="/profile">Settings</a>
     <a href="/notifications" class="bell-link" data-bell>

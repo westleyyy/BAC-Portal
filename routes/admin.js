@@ -53,7 +53,7 @@ router.get('/projects/new', (req, res) => res.render('admin-project-new', { AG_G
 function readProject(body, needJo) {
   const errors = [];
   const jo = needJo ? normalizeJo(body.jo_no) : null;
-  if (needJo && !jo) errors.push('Enter a JO No. as a number, for example 3000.');
+  if (needJo && !jo) errors.push('Enter a JO No. with numbers and hyphens only, for example 3000 or 2026-3001.');
   const name = String(body.project_name || '').trim().replace(/\s+/g, ' ');
   if (!name || name.length > 150) errors.push('Enter a project name (150 characters max).');
   let ag = body.ag_no === '' || body.ag_no === undefined ? null : Number(body.ag_no);

@@ -1,5 +1,11 @@
 # Requester liquidation, Budget Balance and aging (December 2026)
 
+## v3 update (15 December)
+- **Salary reduction count.** For each requester, this is the number of their requests that were Closed because no amount spent was submitted within 30 days. It shows as a warning on the requester's dashboard, and the Liquidation days tab lists it per requester with the released amount of those requests. No peso deduction is worked out.
+- **New tab: Liquidation days** (menu, for every requester, Finance and Admin). Table: Ref No. | Request Date | Activity Date | Liquidated date (Finance) | Day of liquidation. The days are Philippine calendar days from the request date to the day Finance confirmed the amount spent (Dec 10 → Dec 15 = 5 days), with the average. Requesters see their own. Finance, Admin and GMs see everyone plus a By requester summary (liquidated count, average days, salary reduction count). A GM can switch to Mine.
+- **JO No. accepts hyphens**, for example `2026-3001` (numbers joined by single hyphens, 30 characters max). Its JV Nos. read `JV 2026-3001-01`.
+- No database change: the migration is the same as v1.
+
 ## v2 follow-up (Olsen's changes, 15 December)
 - **Over and under both go to the Admin.** Over: the Admin releases the reimbursement, then the requester confirms receiving it. Under: the requester returns the unspent money to the **Admin**, and the Admin confirms receiving it. Finance no longer handles returned money. Requests already waiting for a confirmation of returned money move to the Admin.
 - **Budget Balance = Total Budget Amount − what each request uses.** A request uses its full amount from the moment the budget is **released**. Once the amount spent is approved, that amount replaces it: an under-spend adds back and an over-spend takes more. A Closed request keeps its released amount. The Projects column is now **Used**.

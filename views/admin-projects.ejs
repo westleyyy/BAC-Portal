@@ -27,7 +27,7 @@
         <tbody>
         <% projects.forEach(function (p) { var f = 'project-' + p.id; %>
           <tr data-search="<%= [p.jo_no, p.project_name].join(' ').toLowerCase() %>">
-            <td><input class="jo-input" name="jo_no" value="<%= p.jo_no %>" form="<%= f %>" maxlength="20" inputmode="numeric" required aria-label="JO No. <%= p.jo_no %>"></td>
+            <td><input class="jo-input" name="jo_no" value="<%= p.jo_no %>" form="<%= f %>" maxlength="30" required aria-label="JO No. <%= p.jo_no %>"></td>
             <td><input name="project_name" value="<%= p.project_name %>" form="<%= f %>" maxlength="150" required aria-label="Project name for <%= p.jo_no %>"></td>
             <td><select class="ag-select" name="ag_no" form="<%= f %>" aria-label="AG No. for <%= p.jo_no %>">
               <% AG_GROUPS.forEach(function (g) { %><option value="<%= g %>" <%= p.ag_no === g ? 'selected' : '' %>>AG <%= g %></option><% }) %>
