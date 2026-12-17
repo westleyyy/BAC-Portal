@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS liquidation_receipts (
   original_name  VARCHAR(100) NOT NULL,
   size_bytes     INT UNSIGNED NOT NULL DEFAULT 0,
   uploaded_by    INT UNSIGNED NOT NULL,
+  kind           ENUM('topsheet','proof') NOT NULL DEFAULT 'topsheet',   -- liquidation topsheet, or proof of the returned money / reimbursement
   created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_receipts_request (request_id),
   KEY idx_receipts_file (stored_name),

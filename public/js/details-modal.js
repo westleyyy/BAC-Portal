@@ -4,10 +4,25 @@
 // Footer: the buttons are whatever actions the viewer has on this request (Approve, Return,
 // Release budget, Submit amount, Confirm amount, ...). They are taken from the "Your action"
 // section of the page, whose own buttons are then hidden. One Remarks box in the footer feeds
-// whichever action is pressed. No actions: no footer.
+// whichever action is pressed. A form with [data-footer-fields] (Submit amount) also moves its
+// amount and files (topsheet or proof) into the footer, beside its button. No actions: no footer.
 (function () {
   var DETAIL = /^\/requests\/(\d+)\/?$/;
-  var modal, frame, title, foot, remarks, btns, err, lastFocus;
+  var QUESTION = {
+    approve: 'approve {ref}',
+    'return': 'return {ref} to the requester',
+    release: 'release the budget for {ref}',
+    liquidation: 'submit {amount} as the amount spent for {ref}',
+    amountok: 'approve the amount spent for {ref}',
+    amountback: 'return the amount spent for {ref} to the requester',
+    sendback: 'return the amount spent for {ref}',
+    liquidate: 'confirm the amount spent for {ref}',
+    topup: 'release the reimbursement for {ref}',
+    receive: 'confirm that you received the reimbursement for {ref}',
+    giveback: 'confirm that you returned the unspent money for {ref}',
+    confirm: 'confirm that you received the returned money for {ref}',
+  };
+  var modal, frame, title, foot, remarks, fields, hint, btns, err, lastFocus, ref = '';
 
   function build() {
     modal = document.createElement('div');
@@ -22,7 +37,9 @@
         '<div class="dm-foot" hidden>' +
           '<label class="dm-remarks" hidden><span class="sr">Remarks</span>' +
             '<textarea rows="1" maxlength="500" placeholder="Remarks"></textarea></label>' +
+          '<div class="dm-fields" hidden></div>' +
           '<div class="dm-btns"></div>' +
+          '<p class="dm-hint" aria-live="polite" hidden></p>' +
           '<p class="dm-err" role="alert" hidden></p>' +
         '</div>' +
       '</div>';
@@ -32,6 +49,8 @@
     foot = modal.querySelector('.dm-foot');
     remarks = foot.querySelector('textarea');
     btns = foot.querySelector('.dm-btns');
+    fields = foot.querySelector('.dm-fields');
+    hint = foot.querySelector('.dm-hint');
     err = foot.querySelector('.dm-err');
 
     modal.addEventListener('click', function (e) { if (e.target.closest('[data-dm-close]')) close(); });
@@ -43,8 +62,9 @@
       if (!loc || loc.href === 'about:blank') return;
       // Signed out or sent elsewhere: continue in the main window.
       if (!/[?&]modal=1/.test(loc.search)) { window.location.href = loc.pathname + loc.search + loc.hash; return; }
-      var t = (doc.title || '').replace(/\s*\|.*$/, '').trim();
-      if (t) title.textContent = t + ' Details';
+      var t = (doc.title || '').replace(/\s*\|.*$/, '').trim(), main = doc.querySelector('[data-heading]');
+      ref = main ? main.getAttribute('data-ref') : t;
+      if (main || t) title.textContent = main ? main.getAttribute('data-heading') : t + ' Details';
       setFooter(doc);
       modal.classList.remove('loading');
     });
@@ -59,6 +79,7 @@
   // Build the footer from the page's action forms.
   function setFooter(doc) {
     btns.innerHTML = '';
+    fields.innerHTML = ''; fields.hidden = true; hint.hidden = true;
     err.hidden = true;
     var section = doc.getElementById('return');           // "Your action"
     if (!section) { foot.hidden = true; return; }
@@ -78,10 +99,12 @@
       }
       if (/\/approve$/.test(f.getAttribute('action'))) anyRemarks = true;   // approve takes optional remarks too
       submit.hidden = true;
+      var moved = f.querySelector('[data-footer-fields]');
+      if (moved) { moved.hidden = true; addFields(f, moved, doc); }
       // Nothing left to read or fill in: hide the whole form.
       var left = [].some.call(f.querySelectorAll('input:not([type="hidden"]), select, textarea, p, h3'), function (x) { return !x.hidden; });
       if (!left) f.hidden = true;
-      actions.push({ form: f, box: box, label: submit.textContent.trim(), danger: submit.classList.contains('danger') });
+      actions.push({ form: f, box: box, moved: moved, label: submit.textContent.trim(), danger: submit.classList.contains('danger') });
     });
     section.querySelectorAll('a.btn[href]').forEach(function (a) {     // e.g. Edit and resubmit
       a.hidden = true;
@@ -96,6 +119,8 @@
     remarks.parentNode.hidden = !anyRemarks;
     remarks.placeholder = needsRemarks ? 'Remarks (required to return)' : 'Remarks (optional)';
 
+    // Return-type buttons on the left, Approve / Submit / Confirm on the right.
+    actions.sort(function (x, y) { return (y.danger ? 1 : 0) - (x.danger ? 1 : 0); });
     actions.forEach(function (a) {
       var b = document.createElement('button');
       b.type = 'button';
@@ -106,9 +131,88 @@
     });
   }
 
+  // Amount and files in the footer (Submit amount, proof of payment). Typing the amount updates the page's own
+  // comparison with the released budget, which is shown under the footer.
+  function addFields(f, moved, doc) {
+    var amtSrc = moved.querySelector('[data-footer-amount]'), fileSrc = moved.querySelector('[data-footer-files]');
+    var hintSrc = moved.querySelector('[data-footer-hint]');
+    fields.hidden = false;
+    if (amtSrc) {
+      var lab = document.createElement('label');
+      lab.className = 'dm-amount';
+      lab.innerHTML = '<span class="sr">Amount spent</span><span aria-hidden="true">&#8369;</span><input inputmode="decimal" autocomplete="off" placeholder="Amount spent">';
+      var amt = lab.querySelector('input');
+      amt.value = amtSrc.value;
+      amt.addEventListener('input', function () {
+        err.hidden = true;
+        amtSrc.value = amt.value;
+        amtSrc.dispatchEvent(new doc.defaultView.Event('input'));
+        if (hintSrc) { hint.textContent = hintSrc.textContent; hint.hidden = false; }
+      });
+      fields.appendChild(lab);
+      f._amt = amt;
+    }
+    if (fileSrc) {
+      var kept = Number(fileSrc.getAttribute('data-kept')) || 0;
+      var pick = document.createElement('label');
+      pick.className = 'dm-file';
+      pick.title = kept ? kept + ' file(s) already attached are kept. Add more if needed.' : 'JPG, PNG, WEBP, PDF or Excel, up to 5 MB each';
+      pick.innerHTML = '<input type="file" multiple><svg class="dm-plus" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span></span>';
+      var file = pick.querySelector('input'), text = pick.querySelector('span');
+      file.name = fileSrc.name;
+      file.accept = fileSrc.accept;
+      var word = fileSrc.getAttribute('data-pick-label') || 'Attach topsheet';
+      var base = kept ? 'Add topsheet (' + kept + ' attached)' : word;
+      text.textContent = base;
+      file.addEventListener('change', function () {
+        err.hidden = true;
+        var n = file.files.length;
+        text.textContent = n ? n + ' file' + (n === 1 ? '' : 's') + ' chosen' : base;
+      });
+      fields.appendChild(pick);
+      f._file = file; f._fileRequired = fileSrc.required; f._fileMissing = fileSrc.getAttribute('data-missing') || 'Attach the liquidation topsheet first.';
+    }
+    if (hintSrc && amtSrc && amtSrc.value) { hint.textContent = hintSrc.textContent; hint.hidden = false; }
+  }
+
+  // "Are you sure you want to ...?" for the pressed button. Resolves true when confirmed.
+  function ask(a, amount) {
+    var key = (a.form.getAttribute('action') || '').split('/').pop();
+    var what = (QUESTION[key] || a.label.toLowerCase() + ' {ref}').replace('{ref}', ref || 'this request').replace('{amount}', amount ? '\u20B1' + amount : 'this amount');
+    return window.BA.confirm({ title: a.label, message: 'Are you sure you want to ' + what + '?', ok: a.label, danger: a.danger });
+  }
+
+  // Submit amount / proof: the files were picked in the footer, so post a form from this page
+  // with the same fields the page's form would send.
+  function submitMoved(a, doc) {
+    var f = a.form, amt = f._amt, file = f._file;
+    var value = amt ? amt.value.trim().replace(/,/g, '') : '';
+    if (amt && !/^\d{1,7}(\.\d{1,2})?$/.test(value)) { showError('Enter the amount spent, for example 1,250.50.'); amt.focus(); return; }
+    if (file && f._fileRequired && !file.files.length) { showError(f._fileMissing); return; }
+    ask(a, amt ? amt.value.trim() : '').then(function (ok) { if (ok) postMoved(f, amt, file); });
+  }
+
+  function postMoved(f, amt, file) {
+    var out = document.createElement('form');
+    out.method = 'post';
+    out.action = f.getAttribute('action');
+    out.enctype = 'multipart/form-data';
+    out.hidden = true;
+    f.querySelectorAll('input[type="hidden"]').forEach(function (h) {
+      out.appendChild(Object.assign(document.createElement('input'), { type: 'hidden', name: h.name, value: h.name === 'from' ? 'popup' : h.value }));
+    });
+    out.appendChild(Object.assign(document.createElement('input'), { type: 'hidden', name: 'page', value: location.pathname + location.search }));
+    if (amt) out.appendChild(Object.assign(document.createElement('input'), { type: 'hidden', name: f.querySelector('[data-footer-amount]').name, value: amt.value.trim() }));
+    if (file) out.appendChild(file);                        // the chosen files go with the form
+    document.body.appendChild(out);
+    btns.querySelectorAll('button').forEach(function (x) { x.disabled = true; });
+    out.submit();
+  }
+
   function run(a, doc) {
     err.hidden = true;
     if (a.link) { window.location.href = a.link; return; }
+    if (a.moved) { submitMoved(a, doc); return; }
     var f = a.form, text = remarks.value.trim();
     if (a.box) {
       a.box.value = text;
@@ -121,13 +225,12 @@
       extra.type = 'hidden'; extra.name = 'remarks'; extra.value = text;
       f.appendChild(extra);
     }
-    if (a.danger && !f.getAttribute('data-confirm') && !window.confirm(a.label + '?')) return;
     // After the action, come back to the page the popup was opened from.
     var from = f.querySelector('input[name="from"]');
     if (from) from.value = 'popup';
     var page = f.querySelector('input[name="page"]') || f.appendChild(Object.assign(doc.createElement('input'), { type: 'hidden', name: 'page' }));
     page.value = location.pathname + location.search;
-    // Other fields (amount, receipts) are checked inside the page, which scrolls to them.
+    // Other fields (amount, files) are checked inside the page, which scrolls to them.
     if (!f.checkValidity()) {
       f.hidden = false;
       f.closest('section').hidden = false;
@@ -135,15 +238,20 @@
       showError('Fill in the highlighted field above first.');
       return;
     }
-    btns.querySelectorAll('button').forEach(function (x) { x.disabled = true; });         // stop a double click
-    setTimeout(function () { btns.querySelectorAll('button').forEach(function (x) { x.disabled = false; }); }, 4000);
-    if (f.requestSubmit) f.requestSubmit(); else f.submit();
+    ask(a).then(function (ok) {
+      if (!ok) return;
+      f.dataset.confirmed = '1';                              // the page's own "Are you sure?" is not asked again
+      btns.querySelectorAll('button').forEach(function (x) { x.disabled = true; });         // stop a double click
+      setTimeout(function () { btns.querySelectorAll('button').forEach(function (x) { x.disabled = false; }); }, 4000);
+      if (f.requestSubmit) f.requestSubmit(); else f.submit();
+    });
   }
 
   function open(path, hash) {
     if (!modal) build();
     lastFocus = document.activeElement;
     title.textContent = 'Request details';
+    ref = '';
     foot.hidden = true;
     btns.innerHTML = '';
     remarks.value = '';

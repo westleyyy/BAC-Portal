@@ -69,22 +69,7 @@ if (document.body.classList.contains("in-modal") && window.parent !== window) {
 
     // Excel: a CSV file that opens in Excel (only the rows currently shown, in the current order).
     bar.querySelector('.grid-excel').addEventListener('click', function () {
-      var cols = heads.map(function (th, i) { return { i: i, label: th.textContent.trim() }; })
-        .filter(function (c) { return c.label && !heads[c.i].querySelector('.sr') && c.label !== 'Photo'; });
-      function q(s) { return '"' + String(s).replace(/"/g, '""') + '"'; }
-      var lines = [cols.map(function (c) { return q(c.label); }).join(',')];
-      [].forEach.call(tbody.rows, function (tr) {
-        if (tr.hidden) return;
-        lines.push(cols.map(function (c) { return q(cellText(tr.cells[c.i])); }).join(','));
-      });
-      var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') + '.csv';
-      a.target = '_self';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      window.BA.exportTable(table, [].filter.call(tbody.rows, function (tr) { return !tr.hidden; }), name, ['Photo']);
     });
   });
 })();

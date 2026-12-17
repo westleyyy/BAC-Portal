@@ -1,4 +1,4 @@
-// ---- Expense items, JO No. autofill ----
+// ---- Expense items, project name from the JO No. ----
 (function () {
   var list = document.getElementById('items'), tpl = document.getElementById('item-tpl');
   var tot = document.getElementById('tot'), add = document.getElementById('add-item');
@@ -16,12 +16,10 @@
     tot.textContent = 'Estimated total: ' + money(t);
   }
 
-  // Project name and every item's account no. come from the chosen JO No.
+  // The project name comes from the chosen JO No.
   function fillFromJo() {
     var o = chosen();
     pname.value = o ? o.getAttribute('data-name') : '';
-    var no = o ? o.getAttribute('data-jo') : '';
-    list.querySelectorAll('[data-accno]').forEach(function (f) { f.value = no; });
   }
 
   function renumber() {
@@ -86,7 +84,7 @@
 
   var input = document.getElementById('attachments'), picked = document.getElementById('att-picked'), badge = document.getElementById('att-count');
   var type = document.getElementById('request_type'), note = document.getElementById('att-required');
-  var MAX = Number(input.dataset.max) || 5, MAXB = 5 * 1024 * 1024, OK = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+  var MAX = Number(input.dataset.max) || 5, MAXB = 5 * 1024 * 1024, OK = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], EXCEL = /\.(xlsx|xls)$/i;
 
   function kept() {
     var all = form.querySelectorAll('[data-existing]'), n = all.length;
@@ -102,7 +100,7 @@
       var li = document.createElement('li');
       li.textContent = f.name + ' (' + size(f.size) + ')';           // textContent: file names are never read as HTML
       picked.appendChild(li);
-      if (OK.indexOf(f.type) < 0) msg = '"' + f.name + '" must be a JPG, PNG, WEBP or PDF.';
+      if (OK.indexOf(f.type) < 0 && !EXCEL.test(f.name)) msg = '"' + f.name + '" must be a JPG, PNG, WEBP, PDF or Excel file.';
       else if (f.size > MAXB) msg = '"' + f.name + '" is larger than 5 MB.';
     });
     var count = kept() + files.length;

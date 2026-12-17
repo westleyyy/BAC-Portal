@@ -7,7 +7,14 @@ const inbox = require('../lib/inbox');
 // Forward errors from async route handlers to the error handler.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-const regenerate = (req) => new Promise((resolve, reject) => req.session.regenerate((e) => (e ? reject(e) : resolve())));
+// New session id (on login, prevents session fixation). It gets its form token right away, so the session saved before
+// the redirect is complete: otherwise the next page adds the token later, and a request that arrives before that save
+// gets a different token ("Your form expired").
+const regenerate = (req) => new Promise((resolve, reject) => req.session.regenerate((e) => {
+  if (e) return reject(e);
+  req.session.csrf = crypto.randomBytes(32).toString('hex');
+  resolve();
+}));
 
 function flash(req, res, next) {
   res.locals.messages = req.session.flash || [];
@@ -21,7 +28,7 @@ function flash(req, res, next) {
 
 // Multipart forms (photo uploads) cannot be checked until the body is parsed, so only these paths may use them;
 // those routes call verifyCsrfBody right after the upload middleware.
-const MULTIPART_PATHS = /^\/requests(\/\d+\/(resubmit|liquidation))?$/;
+const MULTIPART_PATHS = /^\/requests(\/\d+\/(resubmit|liquidation|topup|giveback))?$/;
 const formExpired = (res) => res.status(403).render('error', { title: 'Form expired', message: 'Your form expired. Go back, refresh the page and try again.' });
 
 function tokenOk(req) {

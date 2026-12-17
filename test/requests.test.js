@@ -52,9 +52,9 @@ test('JO numbers, AG groups and reference numbers', () => {
   assert.strictEqual(R.normalizeJo(' JB-4100 '), '4100');
   assert.strictEqual(R.normalizeJo('JO 3000'), null);
   assert.strictEqual(R.normalizeJo(''), null);
-  assert.strictEqual(R.makeRef('2026', 1), 'JV20260001');      // year + running number for that year
-  assert.strictEqual(R.makeRef('2026', 12), 'JV20260012');
-  assert.strictEqual(R.makeRef('2027', 1), 'JV20270001');
+  assert.strictEqual(R.makeRef('2026', 1), 'JV260001');      // year + running number for that year
+  assert.strictEqual(R.makeRef('2026', 12), 'JV260012');
+  assert.strictEqual(R.makeRef('2027', 1), 'JV270001');
   assert.strictEqual(R.refYear(new Date('2026-12-31T16:30:00Z')), '2027');    // 00:30 on 1 Jan in Manila
   assert.strictEqual(R.refNo({ id: 4, ref_no: 'JB 3000-02' }), 'JB 3000-02');
   assert.strictEqual(R.refNo({ id: 4, ref_no: null }), 'JV-004');
@@ -249,7 +249,7 @@ test('the bell shows whoever has to act, the requester included', () => {
   assert.ok(!R.needsMyAction({ id: 9, role: 'FIN' }, r('PENDING_CONFIRM')));
   assert.ok(!R.needsMyAction({ id: 1, role: 'AE' }, r('CLOSED')));
   assert.ok(!R.needsMyAction({ id: 9, role: 'FIN' }, r('CLOSED')));
-  assert.strictEqual(R.todoText('RELEASED'), 'Submit the amount spent and the receipts');
+  assert.strictEqual(R.todoText('RELEASED'), 'Submit the amount spent and the liquidation topsheet');
   assert.strictEqual(R.todoText('PENDING_AMOUNT_REVIEW'), 'Check and approve the amount spent');
 });
 
@@ -332,4 +332,29 @@ test('liquidation days count Philippine calendar days from request to Finance co
   assert.strictEqual(R.liquidationDays('2026-12-10T01:00:00Z', '2026-12-10T09:00:00Z'), 0);
   assert.strictEqual(R.average([5, 6]), 5.5);
   assert.strictEqual(R.average([]), null);
+});
+
+test('Web Admin: steps a request can be moved back to follow its own route', () => {
+  const ae = { requester_id: 1, requester_role: 'AE', approver_id: 2, approver_role: 'AM' };
+  assert.deepStrictEqual(R.flowSteps(ae).slice(0, 7), ['PENDING_APPROVAL', 'PENDING_GM', 'PENDING_FINANCE', 'PENDING_RELEASE', 'RELEASED', 'PENDING_AMOUNT_REVIEW', 'PENDING_LIQ_REVIEW']);
+  assert.deepStrictEqual(R.earlierSteps({ ...ae, status: 'PENDING_FINANCE' }), ['PENDING_APPROVAL', 'PENDING_GM']);
+  assert.deepStrictEqual(R.earlierSteps({ ...ae, status: 'PENDING_APPROVAL' }), []);          // first step: nothing earlier
+  assert.deepStrictEqual(R.earlierSteps({ ...ae, status: 'RETURNED' }), []);                  // with the requester
+  assert.deepStrictEqual(R.earlierSteps({ ...ae, status: 'CLOSED' }), []);                    // read-only
+  const gm = { requester_id: 1, requester_role: 'GM', approver_id: null };                    // GM: straight to Finance, no amount review
+  assert.deepStrictEqual(R.earlierSteps({ ...gm, status: 'PENDING_LIQ_REVIEW' }), ['PENDING_FINANCE', 'PENDING_RELEASE', 'RELEASED']);
+  const am = { requester_id: 1, requester_role: 'AM', approver_id: null };                    // AM: any GM approves first
+  assert.deepStrictEqual(R.earlierSteps({ ...am, status: 'PENDING_FINANCE' }), ['PENDING_GM']);
+  // Settling: over-spend goes through the reimbursement, under-spend through the returned money.
+  assert.ok(R.earlierSteps({ ...ae, status: 'PENDING_RECEIPT', balance: -100 }).includes('PENDING_TOPUP'));
+  assert.ok(R.earlierSteps({ ...ae, status: 'PENDING_CONFIRM', balance: 100 }).includes('PENDING_RETURN'));
+  assert.ok(R.earlierSteps({ ...ae, status: 'LIQUIDATED', balance: 0 }).includes('PENDING_LIQ_REVIEW'));
+});
+
+test('Web Admin: moving back clears what was done after that step', () => {
+  const has = (to, col) => R.clearForStep(to).some((c) => c.startsWith(col + ' '));
+  assert.ok(has('PENDING_FINANCE', 'aging_from') && has('PENDING_FINANCE', 'liq_submitted_amount') && has('PENDING_FINANCE', 'balance'));
+  assert.ok(!has('RELEASED', 'liq_submitted_amount') && has('RELEASED', 'liq_approved_amount'));   // the requester's amount stays to correct
+  assert.ok(!has('PENDING_LIQ_REVIEW', 'liq_approved_amount') && has('PENDING_LIQ_REVIEW', 'liquidated_amount'));
+  assert.deepStrictEqual(R.clearForStep('PENDING_TOPUP'), []);                                         // settling steps keep the amounts
 });

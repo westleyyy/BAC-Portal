@@ -111,7 +111,7 @@ async function requesterLiquidation(hasCol) {
   if (jb.length || rq.affectedRows) console.log(`JO numbers are now numbers only (${jb.length} project(s), ${rq.affectedRows} request(s) updated).`);
   const [[uq]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'requests' AND index_name = 'uq_requests_ref'");
   if (uq.n === 0) await pool.query('ALTER TABLE requests ADD UNIQUE KEY uq_requests_ref (jo_no, ref_seq)');
-  // No two requests may share a JV No. (JV20260001 ...): the database refuses a duplicate, and the app then takes the next number.
+  // No two requests may share a JV No. (JV260001 ...): the database refuses a duplicate, and the app then takes the next number.
   const [[uqNo]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'requests' AND index_name = 'uq_requests_ref_no'");
   if (uqNo.n === 0) await pool.query('ALTER TABLE requests ADD UNIQUE KEY uq_requests_ref_no (ref_no)');
   await pool.query(`CREATE TABLE IF NOT EXISTS projects (
@@ -160,6 +160,12 @@ async function requesterLiquidation(hasCol) {
     CONSTRAINT fk_receipts_request FOREIGN KEY (request_id) REFERENCES requests (id) ON DELETE CASCADE,
     CONSTRAINT fk_receipts_user FOREIGN KEY (uploaded_by) REFERENCES users (id)
   ) ENGINE=InnoDB`);
+  // Liquidation files: the topsheet (Submit amount) or the proof of the returned money / reimbursement.
+  if (!(await hasCol('liquidation_receipts', 'kind'))) await pool.query("ALTER TABLE liquidation_receipts ADD COLUMN kind ENUM('topsheet','proof') NOT NULL DEFAULT 'topsheet' AFTER uploaded_by");
+  const [proofs] = await pool.query(`UPDATE liquidation_receipts l SET l.kind = 'proof' WHERE l.kind = 'topsheet' AND EXISTS (
+    SELECT 1 FROM request_history h WHERE h.request_id = l.request_id AND h.action IN ('BALANCE_RETURNED','REIMBURSED')
+      AND ABS(TIMESTAMPDIFF(SECOND, h.created_at, l.created_at)) <= 5)`);
+  if (proofs.affectedRows) console.log(`${proofs.affectedRows} proof file(s) moved out of the liquidation topsheet.`);
   await pool.query(`CREATE TABLE IF NOT EXISTS jo_history (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     old_jo VARCHAR(30) NOT NULL,
@@ -171,6 +177,9 @@ async function requesterLiquidation(hasCol) {
   ) ENGINE=InnoDB`);
   const [jv] = await pool.query("UPDATE requests SET ref_no = CONCAT('JV', SUBSTRING(ref_no, 3)), updated_at = updated_at WHERE ref_no LIKE 'JB %' OR ref_no LIKE 'BR-%'");
   if (jv.affectedRows) console.log(`${jv.affectedRows} reference number(s) renamed to JV.`);
+  const [short] = await pool.query("UPDATE requests SET ref_no = CONCAT('JV', SUBSTRING(ref_no, 5)), updated_at = updated_at WHERE ref_no REGEXP '^JV20[0-9]{6,}$'");
+  await pool.query("UPDATE notifications SET message = REGEXP_REPLACE(message, 'JV20([0-9]{6})', 'JV$1') WHERE message REGEXP 'JV20[0-9]{6}'");
+  if (short.affectedRows) console.log(`${short.affectedRows} JV No(s). shortened to the two-digit year (JV260001).`);
   await requesterLiquidation(hasCol);
   // "Needs your action" items are now read live by the bell. Old stored copies would be counted twice, so mark them read once.
   await pool.query(`UPDATE notifications SET is_read = 1 WHERE is_read = 0 AND (message LIKE '%needs your approval%' OR message LIKE '%needs General Manager approval%'

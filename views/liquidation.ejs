@@ -3,7 +3,7 @@
 <main class="page">
   <h1>Liquidation</h1>
   <%- include('partials/liquidation-tabs', { active: 'list' }) %>
-  <p class="muted">After the Admin releases a budget, the requester submits the amount spent with the receipts. The first-level approver checks it (and can edit it), then Finance confirms it and compares it with the released budget. Equal: liquidated. Over: the Admin releases a reimbursement. Under: the requester returns the unspent money to the Admin. A released request with no amount after <%= AGING_DAYS %> days is Closed.</p>
+  <p class="muted">After the Admin releases a budget, the requester submits the amount spent with the liquidation topsheet. The first-level approver checks it (and can edit it), then Finance confirms it and compares it with the released budget. Equal: liquidated. Over: the Admin releases a reimbursement. Under: the requester returns the unspent money to the Admin. A released request with no amount after <%= AGING_DAYS %> days is Closed.</p>
   <%- include('partials/messages') %>
   <% if (outstanding !== null) { %>
     <div class="alert <%= outstanding >= limitCents ? 'error' : 'success' %>" role="status">

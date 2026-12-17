@@ -49,14 +49,14 @@ async function txRetry(fn) {
     }
   }
 }
-// Next JV No.: the year plus a running number for that year (JV20260001, JV20260002, ...), across all requests.
+// Next JV No.: the year plus a running number for that year (JV260001, JV260002, ...), across all requests.
 // It is locked inside the transaction so two requests made at the same moment never get the same number.
 // JV Nos. never change once given. Older requests keep their old JV No. (for example JV 3000-01).
 async function nextRef(c) {
   const year = R.refYear();
   const [[last]] = await c.query(
-    "SELECT ref_no FROM requests WHERE ref_no REGEXP ? ORDER BY LENGTH(ref_no) DESC, ref_no DESC LIMIT 1 FOR UPDATE", [`^JV${year}[0-9]{4,}$`]);
-  return R.makeRef(year, last ? Number(last.ref_no.slice(2 + year.length)) + 1 : 1);
+    "SELECT ref_no FROM requests WHERE ref_no REGEXP ? ORDER BY LENGTH(ref_no) DESC, ref_no DESC LIMIT 1 FOR UPDATE", [`^JV${year.slice(-2)}[0-9]{4,}$`]);
+  return R.makeRef(year, last ? Number(last.ref_no.slice(4)) + 1 : 1);
 }
 
 // ---------- Notices: an in-portal notification (the bell) and an e-mail. Never block or fail the request. ----------
@@ -90,7 +90,7 @@ async function outstandingOf(userId) {
 const limitApplies = needsApprover;          // the same roles have an approver and a liquidation limit
 const limitMessage = (c) => `You have ${R.money(c / 100)} released but not yet liquidated. Liquidate it to bring it under ${R.money(R.LIMIT_CENTS / 100)} before creating a new request.`;
 const receiptsOf = async (id) => (await pool.query(
-  'SELECT l.id, l.stored_name, l.original_name, l.size_bytes, l.created_at, u.full_name AS uploaded_by_name FROM liquidation_receipts l JOIN users u ON u.id = l.uploaded_by WHERE l.request_id = ? ORDER BY l.id', [id]))[0];
+  'SELECT l.id, l.stored_name, l.original_name, l.size_bytes, l.kind, l.created_at, u.full_name AS uploaded_by_name FROM liquidation_receipts l JOIN users u ON u.id = l.uploaded_by WHERE l.request_id = ? ORDER BY l.id', [id]))[0];
 const attachmentsOf = async (id) => (await pool.query('SELECT id, stored_name, original_name, size_bytes FROM request_attachments WHERE request_id = ? ORDER BY id', [id]))[0];
 
 // JO numbers this person may choose: only those of their own AG group (nothing until the Web Admin assigns one).
@@ -209,7 +209,7 @@ router.get('/dashboard/list/:key', requireLogin, requireRole(...R.REQUESTER_ROLE
 }));
 
 // ---------- Requests list (All requests / My requests), with search by JO No. and project name ----------
-router.get('/requests', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'ADMIN'), wrap(async (req, res) => {
+router.get('/requests', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', 'ADMIN', 'WEBADMIN'), wrap(async (req, res) => {
   const u = req.user;
   const canCreate = R.REQUESTER_ROLES.includes(u.role);
   const tab = req.query.tab === 'mine' && canCreate ? 'mine' : 'all';
@@ -233,11 +233,29 @@ router.get('/requests', requireLogin, requireRole(...R.REQUESTER_ROLES, 'FIN', '
   if (f.status) { conds.push('r.status = ?'); params.push(f.status); }
   if (f.type) { conds.push('r.request_type = ?'); params.push(f.type); }
   const active = Object.values(f).filter((v) => v !== '').length;
-  // Keeps the search and filters when switching between All requests and My requests.
-  const keep = new URLSearchParams(Object.entries({ q, ...f }).filter(([, v]) => v !== '')).toString();
-  const [rows] = await pool.query(`${LIST_SQL} ${conds.length ? 'WHERE ' + conds.join(' AND ') : ''} ORDER BY r.id DESC LIMIT 300`, params);
+  // Year the request was made (Philippine time). Default: this year; "all" shows every year.
+  const thisYear = Number(R.refYear());
+  const [[first]] = await pool.query('SELECT MIN(created_at) AS d FROM requests');
+  const firstYear = first.d ? Math.min(Number(R.refYear(first.d)), thisYear) : thisYear;
+  const years = [];
+  for (let y = thisYear; y >= firstYear; y--) years.push(y);
+  const year = req.query.year === 'all' ? 'all' : years.includes(Number(req.query.year)) ? Number(req.query.year) : thisYear;
+  // Month within the chosen year (needs a year; "All years" ignores it).
+  const m = Number(req.query.month);
+  const month = year !== 'all' && Number.isInteger(m) && m >= 1 && m <= 12 ? m : '';
+  if (year !== 'all') {
+    const pad = (n) => String(n).padStart(2, '0');
+    const start = month ? `${year}-${pad(month)}-01` : `${year}-01-01`;
+    const end = month ? (month === 12 ? `${year + 1}-01-01` : `${year}-${pad(month + 1)}-01`) : `${year + 1}-01-01`;
+    conds.push('r.created_at >= ? AND r.created_at < ?');
+    params.push(new Date(`${start}T00:00:00+08:00`), new Date(`${end}T00:00:00+08:00`));
+  }
+  // Keeps the search, year, month and filters when switching between All requests and My requests.
+  const keep = new URLSearchParams(Object.entries({ q, year, month, ...f }).filter(([, v]) => v !== '')).toString();
+  const LIMIT = 1000;
+  const [rows] = await pool.query(`${LIST_SQL} ${conds.length ? 'WHERE ' + conds.join(' AND ') : ''} ORDER BY r.id DESC LIMIT ${LIMIT}`, params);
   const showTabs = ['AM', 'GM'].includes(u.role);          // only Account / General Managers get the All / My requests tabs
-  res.render('requests', { rows, tab, canCreate, showTabs, q, f, active, keep, TYPES: R.TYPES });
+  res.render('requests', { rows, tab, canCreate, showTabs, q, f, active, keep, year, years, month, capped: rows.length === LIMIT, TYPES: R.TYPES });
 }));
 
 // ---------- New request ----------
@@ -304,8 +322,79 @@ router.get('/requests/:id', requireLogin, wrap(async (req, res) => {
     r, items, history, releasedBy, liquidatedBy, similar, attachments: await attachmentsOf(id), receipts: await receiptsOf(id),
     routeText: R.routeText(r), maxAttachments: R.MAX_ATTACHMENTS,
     hasPhotos: items.some((i) => i.photo_file), canEdit: r.status === 'RETURNED' && r.requester_id === req.user.id,
+    admin: req.user.role === 'WEBADMIN' ? await adminToolsFor(r) : null,
     modal: req.query.modal === '1',          // opened in the View details popup: no side menu
   });
+}));
+
+// ---------- Web Admin tools on a request: change the approver, move it back to an earlier step ----------
+const WEBADMIN = requireRole('WEBADMIN');
+// While a request is still moving: its first-level approver can be changed.
+const CAN_REASSIGN = R.OPEN.concat(['RELEASED']);
+// People who can be a request's first-level approver: Account Managers and General Managers of the requester's AG.
+const approverChoices = async (r) => (r.requester_ag == null ? [] : (await pool.query(
+  "SELECT id, full_name, email, role FROM users WHERE role IN ('AM','GM') AND ag_no = ? AND id <> ? AND email_verified = 1 AND approved = 1 AND frozen = 0 ORDER BY role, full_name",
+  [r.requester_ag, r.requester_id]))[0]);
+async function adminToolsFor(r) {
+  const reassign = R.hasFirstLevel(r) && CAN_REASSIGN.includes(r.status);
+  return { reassign, hasApprover: R.hasFirstLevel(r), approvers: reassign ? await approverChoices(r) : [], earlier: R.earlierSteps(r) };
+}
+
+router.post('/requests/:id/admin/approver', requireLogin, WEBADMIN, wrap(async (req, res) => {
+  const id = idOf(req);
+  const r = id && await loadRequest(id);
+  if (!r) return notFound(res);
+  const back = `/requests/${id}`;
+  if (!R.hasFirstLevel(r) || !CAN_REASSIGN.includes(r.status)) { req.flash('error', 'The approver of this request cannot be changed now.'); return res.redirect(back); }
+  const pick = (await approverChoices(r)).find((p) => p.id === Number(req.body.approver_id));
+  if (!pick) { req.flash('error', 'Choose an Account Manager or General Manager of the requester\'s AG.'); return res.redirect(back); }
+  if (pick.id === r.approver_id) { req.flash('error', `${pick.full_name} is already the approver.`); return res.redirect(back); }
+  // A General Manager as first-level approver skips the separate GM step, so a request waiting there moves on to Finance.
+  const to = r.status === 'PENDING_GM' && pick.role === 'GM' ? 'PENDING_FINANCE' : r.status;
+  try {
+    await tx(async (c) => {
+      const [u] = await c.query('UPDATE requests SET approver_id = ? WHERE id = ? AND status = ? AND approver_id = ?', [pick.id, id, r.status, r.approver_id]);
+      if (u.affectedRows !== 1) throw new Stale();
+      if (to !== r.status) await c.query('UPDATE requests SET status = ? WHERE id = ?', [to, id]);
+      await addHistory(c, id, req.user.id, 'APPROVER_CHANGED', `Approver changed from ${r.approver_name} to ${pick.full_name} (${ROLES[pick.role]}).`);
+    });
+  } catch (e) {
+    if (e instanceof Stale) { req.flash('error', 'This request changed in the meantime. Please try again.'); return res.redirect(back); }
+    throw e;
+  }
+  const ref = R.refNo(r);
+  if (r.status === 'PENDING_APPROVAL' || (r.status === 'PENDING_AMOUNT_REVIEW' && R.amountRoute(r) === 'approver')) {
+    notify({ id: pick.id, email: pick.email }, id, `${ref} is now assigned to you for approval`, [`The Web Admin made you the approver of ${ref}.`]);
+  }
+  notify({ id: r.requester_id, email: r.requester_email }, id, `${ref}: the approver is now ${pick.full_name}`, [], 'app');
+  req.flash('success', `${ref}: approver changed to ${pick.full_name}.`);
+  res.redirect(back);
+}));
+
+router.post('/requests/:id/admin/rewind', requireLogin, WEBADMIN, wrap(async (req, res) => {
+  const id = idOf(req);
+  const r = id && await loadRequest(id);
+  if (!r) return notFound(res);
+  const back = `/requests/${id}`;
+  const to = String(req.body.to || '');
+  if (!R.earlierSteps(r).includes(to)) { req.flash('error', 'Choose one of the earlier steps of this request.'); return res.redirect(back); }
+  const reason = String(req.body.remarks || '').replace(/\r\n/g, '\n').trim();
+  if (reason.length < 3 || reason.length > 500) { req.flash('error', 'Write the reason for moving it back (3 to 500 characters).'); return res.redirect(back); }
+  const clear = R.clearForStep(to);
+  try {
+    await tx(async (c) => {
+      const [u] = await c.query(`UPDATE requests SET status = ?, return_remarks = NULL${clear.length ? ', ' + clear.join(', ') : ''} WHERE id = ? AND status = ?`, [to, id, r.status]);
+      if (u.affectedRows !== 1) throw new Stale();
+      await addHistory(c, id, req.user.id, 'MOVED_BACK', `Moved back from "${R.STATUS[r.status]}" to "${R.STATUS[to]}". Reason: ${reason}`);
+    });
+  } catch (e) {
+    if (e instanceof Stale) { req.flash('error', 'This request changed in the meantime. Please try again.'); return res.redirect(back); }
+    throw e;
+  }
+  const ref = R.refNo(r);
+  notify({ id: r.requester_id, email: r.requester_email }, id, `${ref} was moved back to "${R.STATUS[to]}" by the Web Admin`, [`Reason: ${reason}`]);
+  req.flash('success', `${ref} moved back to "${R.STATUS[to]}".`);
+  res.redirect(back);
 }));
 
 // ---------- Edit a returned request and resubmit ----------
@@ -321,7 +410,7 @@ router.get('/requests/:id/edit', requireLogin, asRequester, wrap(async (req, res
     attachments: await attachmentsOf(id),
     form: {
       type: r.request_type, projectId: proj ? proj.id : null, approverId: r.approver_id, activityDate: r.activity_ymd || '', purpose: r.purpose,
-      rows: items.map((i) => ({ category: i.category, particular: i.particular, qty: String(i.quantity), unit_cost: String(i.unit_cost), acc_name: i.account_name, designation: i.designation })),
+      rows: items.map((i) => ({ category: i.category, particular: i.particular, qty: String(i.quantity), unit_cost: String(i.unit_cost), acc_no: i.account_no, acc_name: i.account_name, designation: i.designation })),
     },
   });
 }));
@@ -415,6 +504,8 @@ const STEPS = {
   confirm: [{ from: 'PENDING_CONFIRM', to: 'LIQUIDATED', log: 'BALANCE_CONFIRMED', who: ADMIN }],                  // the Admin confirms: done
 };
 const WITH_REMARKS = ['return', 'sendback', 'amountback'];
+// Steps that need proof of payment attached (deposit slip, transfer screenshot ...): stored as kind 'proof'.
+const WITH_PROOF = ['topup', 'giveback'];
 
 // People who approve the amount spent of a request.
 async function amountReviewers(r) {
@@ -436,10 +527,18 @@ function afterAction(req, back) {
 const step = (name) => wrap(async (req, res) => {
   const id = idOf(req);
   const r = id && await loadRequest(id);
-  if (!r || !R.canView(req.user, r)) return notFound(res);
+  if (!r || !R.canView(req.user, r)) { up.removeFiles(req.files); return notFound(res); }
   const back = `/requests/${id}`;
   const t = STEPS[name].find((s) => s.from === r.status);
-  if (!t || !t.who(req.user, r)) { req.flash('error', 'That action is not available on this request right now.'); return res.redirect(back); }
+  if (!t || !t.who(req.user, r)) { up.removeFiles(req.files); req.flash('error', 'That action is not available on this request right now.'); return res.redirect(back); }
+  let proof = [];
+  if (WITH_PROOF.includes(name)) {
+    const files = up.collectAttachments(req);
+    const problem = files.error || (!files.attachments.length ? `Attach the ${name === 'giveback' ? 'proof of return' : 'reimbursement proof'} (JPG, PNG, WEBP, PDF or Excel).`
+      : files.attachments.length > R.MAX_ATTACHMENTS ? `Attach up to ${R.MAX_ATTACHMENTS} files at a time.` : null);
+    if (problem) { up.removeFiles(req.files); req.flash('error', problem); return res.redirect(`${back}#return`); }
+    proof = files.attachments;
+  }
   const done = afterAction(req, back);     // where to go afterwards
 
   const ctx = {};
@@ -460,7 +559,8 @@ const step = (name) => wrap(async (req, res) => {
   const submitted = R.cents(r.liq_submitted_amount);
   const log = name === 'liquidate' ? `Confirmed ${R.money(ctx.amountCents / 100)} spent of ${R.money(r.total)} released. ${balText(ctx.balanceCents)}${remarks ? ' Remarks: ' + remarks : ''}`
     : name === 'amountok' ? `Approved ${R.money(ctx.amountCents / 100)} spent${ctx.amountCents !== submitted ? ` (edited from ${R.money(submitted / 100)})` : ''}.${remarks ? ' Remarks: ' + remarks : ''}`
-    : name === 'topup' ? `Released a reimbursement of ${R.money(Math.abs(Number(r.balance)))}.`
+    : name === 'topup' ? `Released a reimbursement of ${R.money(Math.abs(Number(r.balance)))}. ${proof.length} proof file(s) attached.`
+    : name === 'giveback' ? `Returned ${R.money(Math.abs(Number(r.balance)))} to the Admin. ${proof.length} proof file(s) attached.`
     : withRemarks ? remarks : (remarks || null);
   try {
     await tx(async (c) => {
@@ -468,9 +568,11 @@ const step = (name) => wrap(async (req, res) => {
       const [u] = await c.query(`UPDATE requests SET status = ?, return_remarks = ?${extra} WHERE id = ? AND status = ?`,
         [to, withRemarks ? remarks : null, ...extraParams, id, t.from]);
       if (u.affectedRows !== 1) throw new Stale();       // someone else acted first; also stops a double click
+      if (proof.length) await c.query('INSERT INTO liquidation_receipts (request_id, stored_name, original_name, size_bytes, uploaded_by, kind) VALUES ?', [proof.map((a) => [id, a.file, a.original, a.size, req.user.id, 'proof'])]);
       await addHistory(c, id, req.user.id, t.log, log);
     });
   } catch (e) {
+    up.removeFiles(req.files);
     if (e instanceof Stale) { req.flash('error', 'This request was already updated by someone else.'); return res.redirect(back); }
     throw e;
   }
@@ -487,7 +589,7 @@ const step = (name) => wrap(async (req, res) => {
   else if (to === 'PENDING_RELEASE') notify(await usersOf('ADMIN'), id, `Request ${ref} is ready for budget release`, [`${ref} (${amount}) was approved by Finance.`], 'mail');
   else if (to === 'RELEASED') {
     notify(requester, id, `Budget released for ${ref}`, [`The budget for ${ref} (${amount}) has been released.`,
-      `After the activity, submit the amount spent and the receipts with Submit amount on the request. If no amount is submitted within ${R.AGING_DAYS} days, the request is Closed.`]);
+      `After the activity, submit the amount spent and the liquidation topsheet with Submit amount on the request. If no amount is submitted within ${R.AGING_DAYS} days, the request is Closed.`]);
   } else if (to === 'PENDING_LIQ_REVIEW') {
     notify(await usersOf('FIN'), id, `Amount spent for ${ref} is ready to confirm`, [`${req.user.name} approved ${R.money(ctx.amountCents / 100)} spent for ${ref} (${amount} released).`, 'Confirm it from the Liquidation tab.'], 'mail');
     notify(requester, id, `${req.user.name} approved the amount spent for ${ref}: now with Finance`, [], 'app');
@@ -525,10 +627,13 @@ const step = (name) => wrap(async (req, res) => {
   res.redirect(done);
 });
 
-['approve', 'return', 'release', 'amountok', 'amountback', 'liquidate', 'sendback', 'topup', 'receive', 'giveback', 'confirm']
+['approve', 'return', 'release', 'amountok', 'amountback', 'liquidate', 'sendback', 'receive', 'confirm']
   .forEach((name) => router.post(`/requests/:id/${name}`, requireLogin, step(name)));
+// These two carry the proof of payment: an upload form, checked like Submit amount.
+WITH_PROOF.forEach((name) => router.post(`/requests/:id/${name}`, requireLogin,
+  up.receive((req) => `/requests/${Number(req.params.id) || 0}#return`), verifyCsrfBody, step(name)));
 
-// ---------- Submit amount: the requester enters the amount spent and attaches the receipts after release ----------
+// ---------- Submit amount: the requester enters the amount spent and attaches the liquidation topsheet after release ----------
 router.post('/requests/:id/liquidation', requireLogin,
   up.receive((req) => `/requests/${Number(req.params.id) || 0}#return`), verifyCsrfBody, wrap(async (req, res) => {
     const id = idOf(req);
@@ -542,15 +647,15 @@ router.post('/requests/:id/liquidation', requireLogin,
     const errors = [];
     if (amount === null) errors.push('Enter the amount actually spent, for example 1,250.50.');
     if (files.error) errors.push(files.error);
-    const already = (await receiptsOf(id)).length;
-    if (!files.error && files.attachments.length === 0 && already === 0) errors.push('Attach at least one receipt (JPG, PNG, WEBP or PDF).');
-    if (files.attachments.length > R.MAX_ATTACHMENTS) errors.push(`Attach up to ${R.MAX_ATTACHMENTS} receipts at a time.`);
-    if (already + files.attachments.length > 20) errors.push('A request can have up to 20 receipts.');
+    const already = (await receiptsOf(id)).filter((f) => f.kind !== 'proof').length;
+    if (!files.error && files.attachments.length === 0 && already === 0) errors.push('Attach the liquidation topsheet (JPG, PNG, WEBP, PDF or Excel).');
+    if (files.attachments.length > R.MAX_ATTACHMENTS) errors.push(`Attach up to ${R.MAX_ATTACHMENTS} files at a time.`);
+    if (already + files.attachments.length > 20) errors.push('A request can have up to 20 liquidation topsheet files.');
     if (remarks && remarks.length > 500) errors.push('Remarks are too long (500 characters max).');
     if (errors.length) {
       up.removeFiles(req.files);
       errors.forEach((e) => req.flash('error', e));
-      if ((req.files || []).length) req.flash('error', 'Your receipts were not saved. Please attach them again.');
+      if ((req.files || []).length) req.flash('error', 'Your liquidation topsheet was not saved. Please attach it again.');
       return res.redirect(`${back}#return`);
     }
     const to = R.afterAmountSubmit(r);
@@ -559,8 +664,8 @@ router.post('/requests/:id/liquidation', requireLogin,
       await tx(async (c) => {
         const [u] = await c.query("UPDATE requests SET status = ?, liq_submitted_amount = ?, liq_submitted_at = NOW(), return_remarks = NULL WHERE id = ? AND status = 'RELEASED' AND requester_id = ?", [to, R.toDecimal(amount), id, req.user.id]);
         if (u.affectedRows !== 1) throw new Stale();
-        if (files.attachments.length) await c.query('INSERT INTO liquidation_receipts (request_id, stored_name, original_name, size_bytes, uploaded_by) VALUES ?', [files.attachments.map((a) => [id, a.file, a.original, a.size, req.user.id])]);
-        await addHistory(c, id, req.user.id, 'LIQ_SUBMITTED', `Spent ${R.money(amount / 100)} of ${R.money(r.total)} released. ${files.attachments.length} receipt(s) attached.${remarks ? ' Remarks: ' + remarks : ''}`);
+        if (files.attachments.length) await c.query('INSERT INTO liquidation_receipts (request_id, stored_name, original_name, size_bytes, uploaded_by, kind) VALUES ?', [files.attachments.map((a) => [id, a.file, a.original, a.size, req.user.id, 'topsheet'])]);
+        await addHistory(c, id, req.user.id, 'LIQ_SUBMITTED', `Spent ${R.money(amount / 100)} of ${R.money(r.total)} released. ${files.attachments.length} liquidation topsheet file(s) attached.${remarks ? ' Remarks: ' + remarks : ''}`);
       });
     } catch (e) {
       up.removeStored(uploaded);
@@ -570,7 +675,7 @@ router.post('/requests/:id/liquidation', requireLogin,
     const ref = R.refNo(r);
     const who = to === 'PENDING_LIQ_REVIEW' ? 'Finance' : R.amountRoute(r) === 'gm' ? 'the General Managers of your AG' : r.approver_name;
     notify(await amountReviewers(r), id, `Amount spent for ${ref} is ready for your ${to === 'PENDING_LIQ_REVIEW' ? 'confirmation' : 'review'}`,
-      [`${req.user.name} submitted ${R.money(amount / 100)} spent for ${ref} (${R.money(r.total)} released).`, 'Check the receipts and approve it from the Liquidation tab.'], 'mail');
+      [`${req.user.name} submitted ${R.money(amount / 100)} spent for ${ref} (${R.money(r.total)} released).`, 'Check the liquidation topsheet and approve it from the Liquidation tab.'], 'mail');
     req.flash('success', `Amount for ${ref} submitted to ${who}.`);
     res.redirect(afterAction(req, back));
   }));
@@ -734,13 +839,14 @@ router.get('/files/:name', requireLogin, wrap(async (req, res) => {
   const name = req.params.name;
   if (!R.FILE_NAME_RE.test(name)) return notFound(res);
   const [rows] = await pool.query(
-    `SELECT r.requester_id, r.approver_id, r.ae_reviewer_id FROM request_items i JOIN requests r ON r.id = i.request_id WHERE i.photo_file = ?
+    `SELECT r.requester_id, r.approver_id, r.ae_reviewer_id, NULL AS original_name FROM request_items i JOIN requests r ON r.id = i.request_id WHERE i.photo_file = ?
      UNION ALL
-     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id FROM request_attachments a JOIN requests r ON r.id = a.request_id WHERE a.stored_name = ?
+     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id, a.original_name FROM request_attachments a JOIN requests r ON r.id = a.request_id WHERE a.stored_name = ?
      UNION ALL
-     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id FROM liquidation_receipts l JOIN requests r ON r.id = l.request_id WHERE l.stored_name = ? LIMIT 1`, [name, name, name]);
+     SELECT r.requester_id, r.approver_id, r.ae_reviewer_id, l.original_name FROM liquidation_receipts l JOIN requests r ON r.id = l.request_id WHERE l.stored_name = ? LIMIT 1`, [name, name, name]);
   if (!rows[0] || !R.canView(req.user, rows[0])) return notFound(res);
   res.set({ 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+  if (/\.(xlsx|xls)$/.test(name)) res.attachment(rows[0].original_name || name);     // Excel: download, don't open in the browser
   res.sendFile(name, { root: up.UPLOAD_DIR }, (err) => { if (err && !res.headersSent) notFound(res); });
 }));
 

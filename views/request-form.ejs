@@ -56,7 +56,7 @@
       <textarea name="purpose" id="purpose" rows="4" maxlength="1000" required><%= form.purpose %></textarea>
 
       <h2 class="section">Attachments <span class="tab-count" id="att-count"></span></h2>
-      <p class="muted" id="att-help">Add supporting files such as a quotation, the JO copy or an approval email. JPG, PNG, WEBP or PDF, up to 5 MB each, <%= maxAttachments %> files at most.
+      <p class="muted" id="att-help">Add supporting files such as a quotation, the JO copy or an approval email. JPG, PNG, WEBP, PDF or Excel, up to 5 MB each, <%= maxAttachments %> files at most.
         <strong id="att-required" hidden><span class="req-star">*</span> A Payment Request needs at least one attachment.</strong></p>
       <% if (attachments.length) { %>
         <ul class="att-list">
@@ -70,12 +70,11 @@
         </ul>
       <% } %>
       <label for="attachments">Choose files</label>
-      <input type="file" name="attachments" id="attachments" multiple accept="image/jpeg,image/png,image/webp,application/pdf" data-kept="<%= attachments.length %>" data-max="<%= maxAttachments %>">
+      <input type="file" name="attachments" id="attachments" multiple accept="image/jpeg,image/png,image/webp,application/pdf,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-kept="<%= attachments.length %>" data-max="<%= maxAttachments %>">
       <ul class="att-list" id="att-picked" aria-live="polite"></ul>
     </section>
 
     <section class="tabpanel" id="panel-expenses" role="tabpanel" aria-labelledby="tab-expenses">
-      <h2 class="section">Expense details</h2>
       <div id="items" data-max="<%= maxItems %>">
         <% form.rows.forEach(function (row, n) { %><%- include('partials/item-fields', { row: row, n: n, categories: categories }) %><% }) %>
       </div>

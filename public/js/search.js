@@ -1,4 +1,4 @@
-// Filters a list as you type (Requests: JO No., project name, reference; Projects: JO No., project name). Enter or Search also asks the server.
+// Projects page: filters the list as you type (JO No., project name). Enter or Search also asks the server.
 (function () {
   var box = document.getElementById('q');
   var rows = Array.prototype.slice.call(document.querySelectorAll('#results tr[data-search]'));
@@ -19,15 +19,3 @@
   box.addEventListener('input', run);
 })();
 
-// Requests page: the Advanced filter button opens and closes the filter panel.
-(function () {
-  var btn = document.querySelector('[data-adv-toggle]');
-  var panel = btn && document.getElementById(btn.getAttribute('aria-controls'));
-  if (!panel) return;
-  btn.addEventListener('click', function () {
-    var open = panel.hidden;
-    panel.hidden = !open;
-    btn.setAttribute('aria-expanded', String(open));
-    if (open) { var first = panel.querySelector('input,select'); if (first) first.focus(); }
-  });
-})();

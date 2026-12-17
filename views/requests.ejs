@@ -4,7 +4,7 @@
   <div class="page-head">
     <div>
       <h1>Requests</h1>
-      <p class="muted" id="shown-count"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %> shown<%= q ? ' for "' + q + '"' : '' %><%= active ? ' (' + active + ' filter' + (active === 1 ? '' : 's') + ' on)' : '' %>.</p>
+      <p class="muted" id="shown-count"><%= rows.length %> request<%= rows.length === 1 ? '' : 's' %><%= year === 'all' ? '' : ' in ' + (month ? ['January','February','March','April','May','June','July','August','September','October','November','December'][month - 1] + ' ' : '') + year %><%= q ? ' for "' + q + '"' : '' %><%= active ? ' (' + active + ' filter' + (active === 1 ? '' : 's') + ' on)' : '' %>.</p>
     </div>
     <% if (canCreate) { %><a class="btn narrow-btn" href="/requests/new">+ New request</a><% } %>
   </div>
@@ -17,19 +17,53 @@
   </nav>
   <% } %>
 
-  <form class="search-wrap" method="get" action="/requests" role="search">
-    <div class="search">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <% if (tab === 'mine') { %><input type="hidden" name="tab" value="mine"><% } %>
-      <label for="q" class="sr">Search by JO No. or project name</label>
-      <input type="search" name="q" id="q" value="<%= q %>" placeholder="Search JO No. or project name" autocomplete="off" maxlength="100">
-      <button type="button" class="adv-toggle" data-adv-toggle aria-controls="adv-filter" aria-expanded="<%= active ? 'true' : 'false' %>">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
-        Advanced filter<% if (active) { %> <span class="badge inline"><%= active %></span><% } %>
-      </button>
-      <button type="submit" class="btn small">Search</button>
+  <form class="list-tools" method="get" action="/requests" role="search" id="list-tools">
+    <% if (tab === 'mine') { %><input type="hidden" name="tab" value="mine"><% } %>
+    <button type="submit" class="sr" tabindex="-1">Search</button>
+    <div class="lt-bar">
+      <label class="lt-quick">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="sr">Quick filter: JO No., project name or JV No.</span>
+        <input type="search" name="q" id="q" value="<%= q %>" placeholder="Quick Filter" autocomplete="off" maxlength="100">
+      </label>
+
+      <label class="sr" for="lt-year">Year</label>
+      <select name="year" id="lt-year" class="lt-year" data-autosubmit>
+        <option value="all" <%= year === 'all' ? 'selected' : '' %>>All years</option>
+        <% years.forEach(function (y) { %><option value="<%= y %>" <%= year === y ? 'selected' : '' %>><%= y %></option><% }) %>
+      </select>
+
+      <label class="sr" for="lt-month">Month</label>
+      <select name="month" id="lt-month" class="lt-year lt-month" data-autosubmit <%= year === 'all' ? 'disabled' : '' %> <%- year === 'all' ? 'title="Choose a year first"' : '' %>>
+        <option value="">All months</option>
+        <% ['January','February','March','April','May','June','July','August','September','October','November','December'].forEach(function (name, i) { %><option value="<%= i + 1 %>" <%= month === i + 1 ? 'selected' : '' %>><%= name %></option><% }) %>
+      </select>
+
+      <div class="lt-group">
+        <button type="button" class="lt-btn" data-adv-toggle aria-controls="adv-filter" aria-expanded="false">Advanced Filters<% if (active) { %> <span class="lt-badge" aria-label="<%= active %> on"><%= active %></span><% } %></button>
+        <div class="lt-more">
+          <button type="button" class="lt-btn lt-kebab" data-menu-toggle aria-haspopup="true" aria-expanded="false" aria-controls="lt-menu" aria-label="More options">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+          </button>
+          <div class="lt-menu" id="lt-menu" role="menu" hidden>
+            <a role="menuitem" href="/requests<%= tab === 'mine' ? '?tab=mine' : '' %>">Clear all filters</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="lt-show">
+        <label for="lt-size">Show</label>
+        <select id="lt-size" data-page-size>
+          <option value="10" selected>10</option>
+          <option value="50">50</option>
+          <option value="100">100</option>
+          <option value="all">All</option>
+        </select>
+        <span>entries</span>
+      </div>
     </div>
-    <div class="adv-filter" id="adv-filter" <%- active ? '' : 'hidden' %>>
+
+    <div class="adv-filter" id="adv-filter" hidden>
       <div><label for="f-jo">JO No.</label><input id="f-jo" name="jo" value="<%= f.jo %>" maxlength="30" autocomplete="off"></div>
       <div><label for="f-status">Status</label>
         <select id="f-status" name="status"><option value="">Any status</option>
@@ -48,8 +82,15 @@
 
   <section class="card" id="results">
     <%- include('partials/request-table', { rows: rows }) %>
-    <p class="empty" id="no-match" hidden>No request matches your search.</p>
+    <p class="empty" id="no-match" hidden>No request matches your quick filter.</p>
+    <% if (rows.length) { %>
+    <div class="lt-pager" data-pager>
+      <p class="muted" data-page-info aria-live="polite"></p>
+      <nav class="lt-pages" aria-label="Pages" data-pages></nav>
+    </div>
+    <% } %>
+    <% if (capped) { %><p class="muted">Showing the latest <%= rows.length %>. Use the year or Advanced Filters to narrow the list.</p><% } %>
   </section>
 </main>
-<script src="/js/search.js"></script>
+<script src="/js/list-tools.js"></script>
 <%- include('partials/foot') %>

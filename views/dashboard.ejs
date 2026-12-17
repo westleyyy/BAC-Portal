@@ -35,7 +35,7 @@
   <% if (toLiquidate.length) { %>
   <section class="card">
     <h2>Submit the amount spent</h2>
-    <p class="muted">Budgets released to you. Open each one and press Submit amount with the receipts. Your first-level approver checks it, then Finance confirms. A request with no amount after <%= AGING_DAYS %> days is Closed.</p>
+    <p class="muted">Budgets released to you. Open each one and press Submit amount with the liquidation topsheet. Your first-level approver checks it, then Finance confirms. A request with no amount after <%= AGING_DAYS %> days is Closed.</p>
     <%- include('partials/request-table', { rows: toLiquidate, showWhere: true }) %>
   </section>
   <% } %>

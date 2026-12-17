@@ -2,7 +2,7 @@
 <%- include('partials/topbar') %>
 <main class="page narrow">
   <h1>Profile Settings</h1>
-  <p class="muted">Change your account password.</p>
+  <p class="muted">Change your username or password.</p>
   <%- include('partials/messages') %>
 
   <section class="card">
@@ -11,6 +11,7 @@
       <table>
         <thead><tr><th>Field</th><th>Information</th></tr></thead>
         <tbody>
+          <tr><td>Username</td><td><%= user.username %></td></tr>
           <tr><td>Email</td><td><%= user.email %></td></tr>
           <tr><td>Role</td><td><%= user.role === 'AE' ? 'Account Executive (AE)' : (ROLES[user.role] || user.role) %></td></tr>
           <tr><td>AG No.</td><td><%= user.ag_no || '' %></td></tr>
@@ -18,6 +19,21 @@
         </tbody>
       </table>
     </div>
+  </section>
+
+  <section class="card">
+    <h2>Change Username</h2>
+    <p class="muted">You log in with your username or your Gmail. 3-30 characters: letters, numbers, dots or underscores.</p>
+    <form method="post" action="/profile/change-username">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label for="new-username">New Username</label>
+      <input id="new-username" name="username" autocomplete="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9_.]{3,30}" required value="<%= user.username %>">
+
+      <label for="username-password">Current Password</label>
+      <input id="username-password" name="current_password" type="password" autocomplete="current-password" required>
+
+      <button type="submit" class="btn narrow-btn">Change Username</button>
+    </form>
   </section>
 
   <section class="card">

@@ -21,7 +21,7 @@ if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);   // needed behi
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.disable('x-powered-by');
-Object.assign(app.locals, { appVersion: require('./package.json').version, money: R.money, refNo: R.refNo, statusClass: R.statusClass, fmtDate: R.fmtDate, STATUS: R.STATUS, ROLES, fmtSize: R.fmtSize, whereIs: R.whereIs, todoText: R.todoText, DONE: R.DONE, cents: R.cents, progressOf: R.progressOf, agingOf: R.agingOf, AGING_DAYS: R.AGING_DAYS });
+Object.assign(app.locals, { appVersion: require('./package.json').version, money: R.money, refNo: R.refNo, statusClass: R.statusClass, fmtDate: R.fmtDate, STATUS: R.STATUS, ROLES, fmtSize: R.fmtSize, whereIs: R.whereIs, todoText: R.todoText, DONE: R.DONE, SETTLING: R.SETTLING, cents: R.cents, progressOf: R.progressOf, agingOf: R.agingOf, AGING_DAYS: R.AGING_DAYS });
 app.use(helmet({
   contentSecurityPolicy: {
     directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), 'upgrade-insecure-requests': isProd ? [] : null },
@@ -39,6 +39,17 @@ app.use(session({
   rolling: true,
   cookie: { httpOnly: true, sameSite: 'lax', secure: isProd, maxAge: 8 * 60 * 60 * 1000 },
 }));
+// Save the session BEFORE sending a redirect. express-session otherwise sends the redirect while it is still writing
+// the session to MySQL; the browser follows it at once, and if its next request arrives first it finds no session:
+// the person is signed out (most often right after logging in) or a success / error message is lost.
+app.use((req, res, next) => {
+  const redirect = res.redirect;
+  res.redirect = function (...args) {
+    if (!req.session) return redirect.apply(res, args);          // signed out (session destroyed): nothing to save
+    req.session.save((err) => (err ? next(err) : redirect.apply(res, args)));
+  };
+  next();
+});
 app.use(flash);
 app.use(csrf);
 
